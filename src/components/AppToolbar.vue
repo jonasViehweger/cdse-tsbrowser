@@ -78,8 +78,8 @@
         {{ appStore.theme === 'system' ? 'Auto' : appStore.theme === 'dark' ? 'Dark' : 'Light' }}
       </button>
       <button class="help-btn" title="Keyboard shortcuts (?)" @click="$emit('openShortcuts')">?</button>
-      <span class="auth-indicator" :class="authClass" :title="authTitle"></span>
-      <button class="connect-btn" @click="$emit('openSettings')">Connect</button>
+      <button v-if="authStore.hasLogin" class="connect-btn" :title="authTitle" @click="disconnect()">Log out</button>
+      <button v-else class="connect-btn" title="Log in to CDSE" @click="$emit('openSettings')">Log in</button>
     </div>
   </header>
 </template>
@@ -87,6 +87,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, watch, onMounted, onUnmounted } from 'vue'
 import { useAuthStore } from '../stores/auth'
+import { disconnect } from '../services/auth'
 import { useAppStore } from '../stores/app'
 import { useLayoutStore } from '../stores/layout'
 import { useCampaignStore } from '../stores/campaign'
@@ -254,14 +255,10 @@ onUnmounted(() => {
   window.removeEventListener('resize', positionDropdown)
 })
 
-const authClass = computed(() => {
-  if (!authStore.clientId) return 'auth-grey'
-  return authStore.isAuthenticated ? 'auth-green' : 'auth-red'
-})
-
 const authTitle = computed(() => {
-  if (!authStore.clientId) return 'No credentials entered'
-  return authStore.isAuthenticated ? 'Connected to CDSE' : 'Not connected — token expired or missing'
+  if (authStore.cdseUser) return `Logged in to CDSE as ${authStore.cdseUser}`
+  if (!authStore.isAuthenticated) return `Client credentials ${authStore.clientId} (no valid token: check them or log in again)`
+  return `Logged in with client credentials ${authStore.clientId}`
 })
 </script>
 
@@ -465,17 +462,6 @@ const authTitle = computed(() => {
   align-items: center;
   gap: 10px;
 }
-
-.auth-indicator {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  display: inline-block;
-}
-
-.auth-green { background: var(--green); }
-.auth-red   { background: var(--red); }
-.auth-grey  { background: var(--border-mid); }
 
 .connect-btn {
   background: var(--bg-input);

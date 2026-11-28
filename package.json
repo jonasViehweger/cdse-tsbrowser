@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:static": "vite --mode static",
     "build": "vue-tsc --noEmit -p tsconfig.app.json && vite build",
-    "preview": "npm run build && wrangler dev",
-    "typecheck": "vue-tsc --noEmit -p tsconfig.app.json",
+    "build:cf": "vue-tsc --noEmit -p tsconfig.app.json && vite build --mode cloudflare",
+    "preview": "npm run build:cf && wrangler dev",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.app.json && tsc -p tsconfig.worker.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build:cf && wrangler deploy"
   },
   "dependencies": {
     "dockview-vue": "^5.1.0",

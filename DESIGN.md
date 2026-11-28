@@ -2,7 +2,7 @@
 
 A browser-based interface for viewing and labelling satellite time-series. The primary use-case is sharing a URL with a user so they can open the app, connect with their own CDSE credentials, and view a time-series at a pre-specified location and date range alongside any existing labels.
 
-The app runs entirely in the browser (no backend). It uses **Vue 3** + **Vite** for the frontend framework and build tooling, **dockview** for the panel layout, and fetches satellite data from the **Copernicus Dataspace Ecosystem (CDSE)** using credentials provided by the user.
+The app runs entirely in the browser (no backend, apart from the optional login proxy described under CDSE Authentication). It uses **Vue 3** + **Vite** for the frontend framework and build tooling, **dockview** for the panel layout, and fetches satellite data from the **Copernicus Dataspace Ecosystem (CDSE)** using credentials provided by the user.
 
 ---
 
@@ -101,7 +101,7 @@ isEphemeral:     boolean                  ← schema loaded from URL without IDB
 
 ```
 1. Install Pinia
-2. Load persisted auth credentials → fetch token
+2. Resume a CDSE login session (proxy cookie), else load persisted auth credentials → fetch token
 3. Parse URL
 4. If schema.campaign present:
    a. Try loadFromIdb(name, urlSchema)
@@ -115,11 +115,15 @@ isEphemeral:     boolean                  ← schema loaded from URL without IDB
 
 ### CDSE Authentication
 
-Satellite data is fetched from CDSE using **OAuth2 client credentials** (client ID + client secret). Credentials are entered via the **Connect** button in the toolbar. Two storage modes are offered:
+Two ways to get a token, at most one active at a time (`services/auth.ts`; `getValidToken()` serves both and renews on demand, one renewal shared by all callers):
+
+**Log in with CDSE** (only in builds with `VITE_AUTH_PROXY`, i.e. the Cloudflare deployment): OAuth device flow + PKCE with CDSE's default openEO client (`services/cdseLogin.ts`). Its tokens are accepted by the Statistical and Configuration APIs. CDSE's Keycloak rejects browser origins it doesn't know, so the page talks to a same-origin proxy (`worker/auth-proxy.ts`, routes under `/cdse-auth/`). The page only holds the access token (8 h, in memory); the refresh token stays in an HttpOnly cookie that only the proxy reads, and the readable `tsb_li` cookie marks a session to resume on load.
+
+**OAuth2 client credentials** (client ID + client secret; the only option in static builds, a fallback otherwise). Entered via the **Log in** button in the toolbar. Two storage modes are offered:
 - **Session only** (default): stored in memory, lost on tab close.
 - **Remember me**: stored in `localStorage` under a fixed key. Retrieved on next load and used to auto-fetch a token.
 
-Credentials are never serialised into the URL. The access token is automatically refreshed before expiry. All CDSE and Esri Wayback APIs support CORS from any origin.
+Credentials are never serialised into the URL. All CDSE Sentinel Hub and Esri Wayback APIs support CORS from any origin.
 
 ---
 
@@ -132,8 +136,7 @@ The toolbar is intentionally minimal. Coordinates and date range are configured 
 - Layout preset selector (dropdown)
 - Campaign selector (dropdown — lists campaigns stored in IDB)
 - **`+ Add Panel`** dropdown — lists all registered plugins; clicking an entry adds a new panel
-- Connection status indicator (coloured dot)
-- **`Connect`** button — opens the credentials dialog
+- **`Log in`** button — opens the login dialog; **`Log out`** while logged in (either way), with the account in its tooltip
 
 ---
 

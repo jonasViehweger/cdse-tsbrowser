@@ -15,12 +15,9 @@ The design goals of the project are the following:
 
 You can use the interface at https://label.nadir.earth
 
-To get started you need these prerequisites:
+All you need is a Copernicus Dataspace Ecosystem Account (register [here](https://shapps.dataspace.copernicus.eu/dashboard/#/)). Click "Log in with CDSE" at https://label.nadir.earth, approve the code on the CDSE page that opens, then pick a point, a time-frame and "Open In Browser".
 
-1. Copernicus Dataspace Ecosystem Account (register [here](https://shapps.dataspace.copernicus.eu/dashboard/#/))
-2. A Sentinel Hub Client ID and secret **with "Client will be used in a single page-application" and "Allow all domains" enabled** (see [here](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Overview/Authentication.html) for instructions)
-
-That's it, use the generated client ID and secret to log into the interface at https://label.nadir.earth, pick a point, a time-frame and "Open In Browser".
+Alternatively (and on self-hosted static deployments, see below, the only option) you can log in with a Sentinel Hub Client ID and secret **with "Client will be used in a single page-application" and "Allow all domains" enabled** (see [here](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Overview/Authentication.html) for instructions).
 
 ## Modes
 
@@ -280,7 +277,12 @@ indices are defined here: [src/config/datasources.ts](src/config/datasources.ts)
 
 ### Deploy yourself
 
-Since it is a static site, deploying yourself is really straightforward. When deploying on github pages you can fork this repository, in [vite.config.ts](vite.config.ts) change the base to `  base: '/cdse-tsbrowser',` and use [.github/workflows/deploy.yml](.github/workflows/deploy.yml) to deploy the page.
+There are two ways to deploy:
+
+- **Static site** (`npm run build`, output in `dist/`): runs on any static host and needs no server. Users log in with their own OAuth client ID and secret. When deploying on github pages you can fork this repository, in [vite.config.ts](vite.config.ts) change the base to `  base: '/cdse-tsbrowser',` and use [.github/workflows/deploy.yml](.github/workflows/deploy.yml) to deploy the page.
+- **Cloudflare Workers** (`npm run deploy`): the same site plus a small login proxy ([worker/auth-proxy.ts](worker/auth-proxy.ts)) under `/cdse-auth/*`, which enables "Log in with CDSE" (OAuth device flow with CDSE's default openEO client, no client ID needed). The proxy is needed because CDSE's identity server rejects login calls from browser origins it doesn't know. Static assets don't invoke the Worker, only logins and token renewals do. Client credentials keep working as a fallback.
+
+Which one you get is decided by `VITE_AUTH_PROXY` at build time (set in `.env.development` and `.env.cloudflare`). `npm run dev` runs the proxy locally; `npm run dev:static` runs without it.
 
 ## Roadmap
 

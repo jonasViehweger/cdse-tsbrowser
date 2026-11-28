@@ -19,30 +19,40 @@
         </div>
 
         <template v-if="!authStore.isAuthenticated">
-          <p class="hint">
-            Enter your <a href="https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Overview/Authentication.html" target="_blank" rel="noopener">Copernicus Dataspace OAuth2</a> client credentials.
-            Enable <strong>Single-page application</strong> and allow domain <strong>*</strong>.
-          </p>
-          <div class="field">
-            <label>Client ID</label>
-            <input v-model="clientId" type="text" placeholder="your-client-id" autocomplete="username" />
-          </div>
-          <div class="field">
-            <label>Client Secret</label>
-            <input v-model="clientSecret" type="password" placeholder="your-client-secret" autocomplete="current-password" />
-          </div>
-          <label class="check-label">
-            <input v-model="remember" type="checkbox" />
-            Remember me
-          </label>
-          <div v-if="authError" class="error">{{ authError }}</div>
-          <button class="btn btn-accent btn-full" :disabled="authLoading || !clientId || !clientSecret" @click="connect">
-            {{ authLoading ? 'Connecting…' : 'Save and Connect' }}
-          </button>
+          <template v-if="cdseLoginAvailable">
+            <p class="hint">Log in with your Copernicus Data Space account.</p>
+            <CdseLoginButton />
+          </template>
+
+          <!-- Client credentials: the only option on static deployments, the fallback otherwise -->
+          <component :is="cdseLoginAvailable ? 'details' : 'div'" class="credentials">
+            <summary v-if="cdseLoginAvailable">Use OAuth client credentials instead</summary>
+            <p class="hint">
+              Enter your <a href="https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Overview/Authentication.html" target="_blank" rel="noopener">Copernicus Dataspace OAuth2</a> client credentials.
+              Enable <strong>Single-page application</strong> and allow domain <strong>*</strong>.
+            </p>
+            <div class="field">
+              <label>Client ID</label>
+              <input v-model="clientId" type="text" placeholder="your-client-id" autocomplete="username" />
+            </div>
+            <div class="field">
+              <label>Client Secret</label>
+              <input v-model="clientSecret" type="password" placeholder="your-client-secret" autocomplete="current-password" />
+            </div>
+            <label class="check-label">
+              <input v-model="remember" type="checkbox" />
+              Remember me
+            </label>
+            <div v-if="authError" class="error">{{ authError }}</div>
+            <button class="btn btn-accent btn-full" :disabled="authLoading || !clientId || !clientSecret" @click="connect">
+              {{ authLoading ? 'Connecting…' : 'Save and Connect' }}
+            </button>
+          </component>
         </template>
         <template v-else>
+          <p v-if="authStore.cdseUser" class="hint connected-hint">Logged in as <strong>{{ authStore.cdseUser }}</strong>.</p>
           <p class="hint connected-hint">Satellite imagery will load automatically once you open a location.</p>
-          <button class="btn btn-ghost btn-full" @click="disconnect">Disconnect</button>
+          <button class="btn btn-ghost btn-full" @click="onDisconnect">Log out</button>
         </template>
       </section>
 
@@ -97,7 +107,9 @@ import * as L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'
-import { fetchToken } from '../services/auth'
+import { connectWithCredentials, disconnect } from '../services/auth'
+import { cdseLoginAvailable } from '../services/cdseLogin'
+import CdseLoginButton from '../components/CdseLoginButton.vue'
 import { invalidateWmsInstance } from '../services/wmsConfigApi'
 import { serialiseUrl } from '../utils/url'
 import { basemapUrl } from '../utils/basemap'
@@ -118,11 +130,8 @@ async function connect() {
   authLoading.value = true
   try {
     // The cached WMS instance belongs to the previous account and would 403.
-    if (clientId.value !== authStore.clientId) invalidateWmsInstance()
-    authStore.setCredentials(clientId.value, clientSecret.value)
-    await fetchToken(clientId.value, clientSecret.value)
-    if (remember.value) authStore.savePersisted()
-    else authStore.clearPersisted()
+    if (clientId.value !== authStore.clientId || authStore.cdseUser) invalidateWmsInstance()
+    await connectWithCredentials(clientId.value, clientSecret.value, remember.value)
   } catch (e) {
     authError.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -130,12 +139,10 @@ async function connect() {
   }
 }
 
-function disconnect() {
-  authStore.clearToken()
-  authStore.setCredentials('', '')
-  authStore.clearPersisted()
+async function onDisconnect() {
   clientId.value = ''
   clientSecret.value = ''
+  await disconnect()
 }
 
 // ── Date range ──────────────────────────────────────────────────────────────
@@ -321,6 +328,14 @@ function open() {
 .hint a { color: var(--accent); text-decoration: underline; }
 
 .connected-hint { color: var(--text-sub); }
+
+.credentials { display: flex; flex-direction: column; gap: 10px; }
+details.credentials > summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+details.credentials > summary:hover { color: var(--text); }
 
 /* ── Fields ── */
 .field {
