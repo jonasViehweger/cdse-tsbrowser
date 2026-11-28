@@ -4,7 +4,7 @@ import 'dockview-vue/dist/styles/dockview.css'
 import './styles/themes.css'
 import App from './App.vue'
 import { useAuthStore } from './stores/auth'
-import { fetchToken } from './services/auth'
+import { fetchToken, resumeCdseSession } from './services/auth'
 import { useCampaignStore } from './stores/campaign'
 import { useGithubStore } from './stores/github'
 import { useAppStore } from './stores/app'
@@ -49,8 +49,12 @@ async function init() {
     authStore.setCredentials(devClientId, devClientSecret)
   }
 
-  // Auto-fetch token if credentials are available (persisted or dev).
-  if (authStore.clientId && authStore.clientSecret) {
+  // Resume a "Log in with CDSE" session (cookie set by the login proxy), else auto-fetch a token
+  // if credentials are available (persisted or dev).
+  const resumed = await resumeCdseSession()
+  if (resumed) {
+    authStore.setCredentials('', '')
+  } else if (authStore.clientId && authStore.clientSecret) {
     await fetchToken(authStore.clientId, authStore.clientSecret).catch(() => {})
   }
 

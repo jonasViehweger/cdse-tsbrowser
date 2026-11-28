@@ -2,75 +2,96 @@
   <div class="modal-overlay" @click.self="$emit('close')">
     <div class="modal-card">
       <div class="modal-header">
-        <h2>CDSE Credentials</h2>
+        <h2>Log in to CDSE</h2>
         <button class="close-btn" @click="$emit('close')">✕</button>
       </div>
 
-      <p class="modal-description">
-        Enter your Copernicus Dataspace OAuth2 client credentials.
-        See <a href="https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Overview/Authentication.html" target="_blank" rel="noopener">the docs</a> on how to create them.
-        Make sure to check <strong>Will be used by single-page application</strong> and allow all domains (<strong>*</strong>).
-      </p>
+      <!-- Logged in -->
+      <template v-if="authStore.isAuthenticated">
+        <p class="modal-description">
+          <template v-if="authStore.cdseUser">Logged in to CDSE as <strong>{{ authStore.cdseUser }}</strong>.</template>
+          <template v-else>Connected with client credentials <strong>{{ authStore.clientId }}</strong>.</template>
+        </p>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" @click="onDisconnect">Log out</button>
+        </div>
+      </template>
 
-      <div class="form-group">
-        <label for="client-id">Client ID</label>
-        <input
-          id="client-id"
-          v-model="localClientId"
-          type="text"
-          placeholder="your-client-id"
-          autocomplete="username"
-        />
-      </div>
+      <template v-else>
+        <template v-if="cdseLoginAvailable">
+          <p class="modal-description">Log in with your Copernicus Data Space account.</p>
+          <CdseLoginButton />
+        </template>
 
-      <div class="form-group">
-        <label for="client-secret">Client Secret</label>
-        <input
-          id="client-secret"
-          v-model="localClientSecret"
-          type="password"
-          placeholder="your-client-secret"
-          autocomplete="current-password"
-        />
-      </div>
+        <!-- Client credentials: the only option on static deployments, the fallback otherwise -->
+        <component :is="cdseLoginAvailable ? 'details' : 'div'" class="credentials">
+          <summary v-if="cdseLoginAvailable">Use OAuth client credentials instead</summary>
 
-      <label class="remember-label">
-        <input v-model="localRemember" type="checkbox" />
-        Remember me (saves credentials to localStorage)
-      </label>
+          <p class="modal-description">
+            Enter your Copernicus Dataspace OAuth2 client credentials.
+            See <a href="https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Overview/Authentication.html" target="_blank" rel="noopener">the docs</a> on how to create them.
+            Make sure to check <strong>Will be used by single-page application</strong> and allow all domains (<strong>*</strong>).
+          </p>
 
-      <div v-if="error" class="error-message">{{ error }}</div>
+          <div class="form-group">
+            <label for="client-id">Client ID</label>
+            <input
+              id="client-id"
+              v-model="localClientId"
+              type="text"
+              placeholder="your-client-id"
+              autocomplete="username"
+            />
+          </div>
 
-      <div class="modal-actions">
-        <button
-          v-if="authStore.isAuthenticated"
-          class="btn btn-secondary"
-          @click="disconnect"
-        >
-          Disconnect
-        </button>
-        <button
-          class="btn btn-primary"
-          :disabled="loading || !localClientId || !localClientSecret"
-          @click="saveAndConnect"
-        >
-          <span v-if="loading">Connecting…</span>
-          <span v-else>Save and Connect</span>
-        </button>
-      </div>
+          <div class="form-group">
+            <label for="client-secret">Client Secret</label>
+            <input
+              id="client-secret"
+              v-model="localClientSecret"
+              type="password"
+              placeholder="your-client-secret"
+              autocomplete="current-password"
+            />
+          </div>
+
+          <label class="remember-label">
+            <input v-model="localRemember" type="checkbox" />
+            Remember me (saves credentials to localStorage)
+          </label>
+
+          <div v-if="error" class="error-message">{{ error }}</div>
+
+          <div class="modal-actions">
+            <button
+              class="btn btn-primary"
+              :disabled="loading || !localClientId || !localClientSecret"
+              @click="saveAndConnect"
+            >
+              <span v-if="loading">Connecting…</span>
+              <span v-else>Save and Connect</span>
+            </button>
+          </div>
+        </component>
+      </template>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useAuthStore } from '../stores/auth'
-import { fetchToken } from '../services/auth'
+import { connectWithCredentials, disconnect } from '../services/auth'
+import { cdseLoginAvailable } from '../services/cdseLogin'
 import { invalidateWmsInstance } from '../services/wmsConfigApi'
+import CdseLoginButton from './CdseLoginButton.vue'
 
-defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: [] }>()
 
 const authStore = useAuthStore()
+
+// The dialog is for logging in: close it once that worked.
+watch(() => authStore.isAuthenticated, (ok) => { if (ok) emit('close') })
 
 const localClientId = ref(authStore.clientId)
 const localClientSecret = ref(authStore.clientSecret)
@@ -83,26 +104,20 @@ async function saveAndConnect() {
   loading.value = true
   try {
     // The cached WMS instance belongs to the previous account and would 403.
-    if (localClientId.value !== authStore.clientId) invalidateWmsInstance()
-    authStore.setCredentials(localClientId.value, localClientSecret.value)
-    await fetchToken(localClientId.value, localClientSecret.value)
-    if (localRemember.value) authStore.savePersisted()
-    else authStore.clearPersisted()
+    if (localClientId.value !== authStore.clientId || authStore.cdseUser) invalidateWmsInstance()
+    await connectWithCredentials(localClientId.value, localClientSecret.value, localRemember.value)
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
+  } finally {
     loading.value = false
-    return
   }
-  loading.value = false
 }
 
-function disconnect() {
-  authStore.clearToken()
-  authStore.setCredentials('', '')
-  authStore.clearPersisted()
+async function onDisconnect() {
   localClientId.value = ''
   localClientSecret.value = ''
   localRemember.value = false
+  await disconnect()
 }
 </script>
 
@@ -191,6 +206,21 @@ function disconnect() {
 .modal-description a {
   color: var(--accent);
   text-decoration: underline;
+}
+
+.credentials {
+  margin-top: 16px;
+}
+
+.credentials > summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+}
+
+.credentials > summary:hover {
+  color: var(--text);
 }
 
 .remember-label {

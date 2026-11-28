@@ -8,6 +8,11 @@ export const useAuthStore = defineStore('auth', () => {
   const clientSecret = ref('')
   const accessToken = ref<string | null>(null)
   const tokenExpiresAt = ref<number | null>(null)
+  /** Set while logged in with "Log in with CDSE" (device flow); null for client credentials. */
+  const cdseUser = ref<string | null>(null)
+
+  /** Some way to get a token is configured (it may still have failed or expired). */
+  const hasLogin = computed(() => cdseUser.value !== null || clientId.value !== '')
 
   const isAuthenticated = computed(() => {
     return accessToken.value !== null &&
@@ -28,6 +33,10 @@ export const useAuthStore = defineStore('auth', () => {
   function clearToken() {
     accessToken.value = null
     tokenExpiresAt.value = null
+  }
+
+  function setCdseUser(user: string | null) {
+    cdseUser.value = user
   }
 
   /** Returns true if credentials were found and loaded. */
@@ -58,10 +67,13 @@ export const useAuthStore = defineStore('auth', () => {
     clientSecret,
     accessToken,
     tokenExpiresAt,
+    cdseUser,
+    hasLogin,
     isAuthenticated,
     setCredentials,
     storeToken,
     clearToken,
+    setCdseUser,
     loadPersisted,
     savePersisted,
     clearPersisted,
