@@ -22,7 +22,7 @@
         <span class="status-badge" :class="statusClass">{{ statusLabel }}</span>
       </div>
 
-      <div v-if="currentSampleId" class="form-body">
+      <div v-if="currentSampleId != null" class="form-body">
         <div v-for="field in campaignStore.currentFields" :key="field.key" class="field-row">
           <label class="field-label">
             {{ field.label }}
@@ -61,7 +61,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 import { useAppStore } from '../../stores/app'
 import { useCampaignStore } from '../../stores/campaign'
 
@@ -73,47 +73,17 @@ const sampleMetaEntries = computed(() => Object.entries(appStore.sampleMeta))
 const currentSampleId = computed(() => campaignStore.currentSampleId)
 
 const currentFeatureProps = computed<Record<string, unknown>>(() => {
-  const feat = campaignStore.features.find(f => f.properties.sample_id === currentSampleId.value)
-  if (feat) return feat.properties as Record<string, unknown>
+  const id = currentSampleId.value
+  if (id == null) return {}
   // Ephemeral: no features loaded, synthesise props from the known sample_id
-  if (currentSampleId.value) return { sample_id: currentSampleId.value }
-  return {}
+  return campaignStore.featureById.get(String(id))?.properties ?? { sample_id: id }
 })
 
-const statusLabel = computed(() => {
-  if (!currentSampleId.value) return ''
-  return campaignStore.labellingStatus(currentSampleId.value) === 'complete' ? 'Complete' : 'Incomplete'
-})
-
-const statusClass = computed(() => {
-  if (!currentSampleId.value) return ''
-  return campaignStore.labellingStatus(currentSampleId.value) === 'complete' ? 'complete' : 'incomplete'
-})
-
-// Load record into appStore when selected sample changes.
-// IDB is pre-loaded before mount (main.ts), so currentSampleId resolves
-// immediately and there are no timing races.
-watch(currentSampleId, (id, prevId) => {
-  if (!id) {
-    // Only wipe state when actively navigating away from a known sample.
-    if (prevId != null) {
-      appStore.setSampleMeta({})
-      appStore.setFlags({})
-    }
-    return
-  }
-  // On first mount: if App.vue already set sampleMeta/flags from URL (e.g. a
-  // shared URL with in-progress meta), keep them — they represent newer state.
-  if (prevId == null &&
-      (Object.keys(appStore.sampleMeta).length > 0 || Object.keys(appStore.flags).length > 0)) {
-    return
-  }
-  // Load from IDB (buildInitialRecord returns saved record or session pre-fills)
-  const record = campaignStore.buildInitialRecord(id)
-  const { flags: recordFlags, ...metaFields } = record
-  appStore.setFlags((recordFlags as Record<string, string>) ?? {})
-  appStore.setSampleMeta(metaFields as Record<string, unknown>)
-}, { immediate: true })
+const isComplete = computed(() =>
+  currentSampleId.value != null && campaignStore.labellingStatus(currentSampleId.value) === 'complete'
+)
+const statusLabel = computed(() => currentSampleId.value != null ? (isComplete.value ? 'Complete' : 'Incomplete') : '')
+const statusClass = computed(() => currentSampleId.value != null ? (isComplete.value ? 'complete' : 'incomplete') : '')
 </script>
 
 <style scoped>

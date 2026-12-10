@@ -27,67 +27,49 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 import * as L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
 import { useAppStore } from '../../stores/app'
-import { useLayoutStore } from '../../stores/layout'
-import { usePanelSettingsStore } from '../../stores/panelSettings'
 import { ensureWmsInstance, listWmsLayers } from '../../services/wmsConfigApi'
 import type { WmsLayer } from '../../services/wmsConfigApi'
 import { useAuthStore } from '../../stores/auth'
-import { basemapUrl } from '../../utils/basemap'
 import { useMapPointPicker } from '../../composables/useMapPointPicker'
-import { buildPixelPolygon } from '../../utils/geometry'
+import { useLeafletMap } from '../../composables/useLeafletMap'
+import { usePanelAction, usePanelParams, type PanelProps } from '../../composables/usePanel'
 import PanelSettingsModal from '../../components/PanelSettingsModal.vue'
 import { SingleImageWms, MAX_WMS_IMAGE_SIZE } from './singleImageWms'
 
-// dockview-vue passes a single `params` prop containing both the user-defined
-// params (under params.params) and the panel API (under params.api).
-type UserParams = { activeLayer?: string }
-type PanelApi = {
-  id: string
-  updateParameters(p: Record<string, unknown>): void
-  setTitle(title: string): void
-  onDidDimensionsChange(listener: () => void): { dispose(): void }
-}
-
-const props = defineProps<{
-  params?: { params?: UserParams; api?: PanelApi }
-}>()
-
-const panelApi = () => props.params?.api
+const props = defineProps<PanelProps<{ activeLayer: string }>>()
 
 const appStore = useAppStore()
 const authStore = useAuthStore()
-const layoutStore = useLayoutStore()
-const settingsStore = usePanelSettingsStore()
 const pointPicker = useMapPointPicker()
 
+const config = usePanelParams(props, { activeLayer: 'TRUE-COLOR' })
+
 const mapEl = ref<HTMLDivElement | null>(null)
-const activeLayer = ref<string>(props.params?.params?.activeLayer ?? 'TRUE-COLOR')
+const leaflet = useLeafletMap(mapEl, props, { zoom: 16, pixelMarker: true, follow: 'offscreen' })
 const status = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 const errorDetail = ref('')
 
 const layers = ref<WmsLayer[]>([])
 const layersStatus = ref<'loading' | 'ready' | 'error'>('loading')
 
-let map: L.LeafletMap | null = null
-let basemap: L.TileLayer | null = null
 let wmsLayer: L.WMSTileLayer | SingleImageWms | null = null
 let wmsBaseUrl = ''
-let marker: L.Polygon | null = null
-let resizeObserver: ResizeObserver | null = null
-let dimensionsListener: { dispose(): void } | undefined
 
-function wmsUrl(instanceId: string) {
-  return `${import.meta.env.VITE_API_BASE}/ogc/wms/${instanceId}`
+/** The date the map shows: selectedDate, debounced. */
+const mapDate = ref(appStore.selectedDate)
+
+function timeParam(date: string | null): string {
+  if (!date) return ''
+  return `${date}T00:00:00Z/${date}T23:59:59Z`
 }
 
 function wmsParams(): { layers: string } & Record<string, string | boolean> {
   const time = timeParam(mapDate.value)
   return {
-    layers: activeLayer.value,
+    layers: config.activeLayer,
     format: 'image/png',
     transparent: false,
     ...(time ? { TIME: time } : {}),
@@ -97,6 +79,7 @@ function wmsParams(): { layers: string } & Record<string, string | boolean> {
 // Fetch one image for the whole viewport while it fits in a single GetMap
 // request; fall back to tiles for larger panels.
 function syncWmsLayer() {
+  const map = leaflet.map
   if (!map || !wmsBaseUrl) return
   const size = map.getSize()
   const single = size.x <= MAX_WMS_IMAGE_SIZE && size.y <= MAX_WMS_IMAGE_SIZE
@@ -114,57 +97,9 @@ function refreshWmsParams() {
   else wmsLayer?.setParams(wmsParams() as L.WMSParams)
 }
 
-const coordinate = computed(() => appStore.coordinate)
-const selectedDate = computed(() => appStore.selectedDate)
-/** The date the map shows: selectedDate, debounced. */
-const mapDate = ref(selectedDate.value)
-
-function timeParam(date: string | null): string {
-  if (!date) return ''
-  return `${date}T00:00:00Z/${date}T23:59:59Z`
-}
-
-function pixelLatLngs(lon: number, lat: number): L.LatLngExpression[] {
-  return buildPixelPolygon(lon, lat).coordinates[0].map(([lng, la]) => [la, lng] as L.LatLngExpression)
-}
-
-function layerTitle(layerId: string): string {
-  return layers.value.find(l => l.id === layerId)?.title ?? layerId
-}
-
-function initMap(instanceId: string) {
-  if (!mapEl.value || map) return
-
-  const [lon, lat] = coordinate.value
-  map = new L.LeafletMap(mapEl.value, { zoomControl: true, attributionControl: false }).setView(
-    [lat, lon],
-    16
-  )
-
-  basemap = new L.TileLayer(basemapUrl(), { maxZoom: 19 }).addTo(map)
-
-  wmsBaseUrl = wmsUrl(instanceId)
-  syncWmsLayer()
-  map.on('resize', syncWmsLayer)
-
-  // Pixel outline marker — outline only so the centre pixel stays visible.
-  // Bright yellow gives high contrast against natural earth tones in satellite imagery.
-  marker = new L.Polygon(pixelLatLngs(lon, lat), {
-    color: '#ffff00',
-    fillOpacity: 0,
-    weight: 2,
-  }).addTo(map)
-
-  pointPicker.attach(map)
-
-  // Resize observer so map redraws when the panel is resized by dockview
-  resizeObserver = new ResizeObserver(() => map?.invalidateSize())
-  resizeObserver.observe(mapEl.value)
-  // The observer belongs to the main window, so in a popout it can stall until
-  // that window next renders. Dockview's event follows the popout's own resize.
-  dimensionsListener = panelApi()?.onDidDimensionsChange(() => map?.invalidateSize())
-
-  status.value = 'ready'
+function updateTitle() {
+  const id = config.activeLayer
+  props.params?.api?.setTitle(layers.value.find(l => l.id === id)?.title ?? id)
 }
 
 async function setup() {
@@ -182,43 +117,36 @@ async function setup() {
   }
   try {
     const instanceId = await ensureWmsInstance()
-    initMap(instanceId)
-    // Update title now that we have the real layer name
-    panelApi()?.setTitle(layerTitle(activeLayer.value))
+    const map = leaflet.init()
+    if (!map) return
+    wmsBaseUrl = `${import.meta.env.VITE_API_BASE}/ogc/wms/${instanceId}`
+    syncWmsLayer()
+    map.on('resize', syncWmsLayer)
+    pointPicker.attach(map)
+    status.value = 'ready'
+    updateTitle()
   } catch (e) {
     status.value = 'error'
     errorDetail.value = e instanceof Error ? e.message : String(e)
   }
 }
 
-// ── Settings modal state ────────────────────────────────────────────────────
+// ── Settings ────────────────────────────────────────────────────────────────
 
 const showSettings = ref(false)
-const pendingLayer = ref<string>(activeLayer.value)
+const pendingLayer = ref(config.activeLayer)
 
 function openSettings() {
-  pendingLayer.value = activeLayer.value
+  pendingLayer.value = config.activeLayer
   showSettings.value = true
 }
 
 function applySettings() {
-  activeLayer.value = pendingLayer.value
-  panelApi()?.setTitle(layerTitle(activeLayer.value))
+  config.activeLayer = pendingLayer.value
   showSettings.value = false
 }
 
-// ── Panel settings bridge ───────────────────────────────────────────────────
-
-const panelId = computed(() => panelApi()?.id ?? '')
-
-watch(panelId, (id, oldId) => {
-  if (oldId) settingsStore.unregister(oldId)
-  if (id) settingsStore.register(id, 'settings', openSettings)
-}, { immediate: true })
-
-onUnmounted(() => {
-  if (panelId.value) settingsStore.unregister(panelId.value)
-})
+usePanelAction(props, 'settings', openSettings)
 
 // ── Watchers ────────────────────────────────────────────────────────────────
 
@@ -232,7 +160,7 @@ watch(() => authStore.isAuthenticated, (authenticated) => {
 const DATE_DEBOUNCE_MS = 300
 let dateTimer: ReturnType<typeof setTimeout> | undefined
 
-watch(selectedDate, (date) => {
+watch(() => appStore.selectedDate, (date) => {
   clearTimeout(dateTimer)
   dateTimer = setTimeout(() => {
     mapDate.value = date
@@ -240,45 +168,19 @@ watch(selectedDate, (date) => {
   }, DATE_DEBOUNCE_MS)
 })
 
-// Persist and apply layer change
-watch(activeLayer, (layer) => {
-  panelApi()?.updateParameters({ activeLayer: layer })
-  layoutStore.saveLayout()
+watch(() => config.activeLayer, () => {
+  updateTitle()
   refreshWmsParams()
 })
 
-// When dockview restores a layout via fromJSON(), it delivers params after mount.
-watch(() => props.params?.params, (p) => {
-  if (p?.activeLayer && p.activeLayer !== activeLayer.value) {
-    activeLayer.value = p.activeLayer
-    panelApi()?.setTitle(layerTitle(p.activeLayer))
-  }
-})
-
-// Update marker when coordinate changes. Only recentre when the new point is
-// off-screen: a point picked inside the view must not slide out from under the
-// cursor, while one set elsewhere (URL, coordinate input) still gets brought in.
-watch(coordinate, ([lon, lat]) => {
-  marker?.setLatLngs(pixelLatLngs(lon, lat))
-  if (map && !map.getBounds().contains([lat, lon])) map.panTo([lat, lon])
-})
-
-// Swap basemap when effective theme changes
-watch(() => appStore.effectiveTheme, () => { basemap?.setUrl(basemapUrl()) })
-
 onMounted(() => {
-  panelApi()?.setTitle(layerTitle(activeLayer.value))
+  updateTitle()
   if (authStore.isAuthenticated) setup()
 })
 
 onUnmounted(() => {
   clearTimeout(dateTimer)
-  resizeObserver?.disconnect()
-  dimensionsListener?.dispose()
-  map?.remove()
-  map = null
   wmsLayer = null
-  marker = null
 })
 </script>
 

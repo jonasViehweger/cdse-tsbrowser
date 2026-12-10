@@ -36,6 +36,7 @@ import { useAppStore } from './stores/app'
 import { useLayoutStore } from './stores/layout'
 import { useCampaignStore } from './stores/campaign'
 import { useGithubStore } from './stores/github'
+import { useLabellingStore } from './stores/labelling'
 import { parseUrl, serialiseUrl } from './utils/url'
 import { useKeyboardShortcuts } from './composables/useKeyboardShortcuts'
 import type { CampaignField } from './types/campaign'
@@ -105,6 +106,10 @@ if (parsed.sample) {
   if (Object.keys(meta).length) appStore.setSampleMeta(meta as Record<string, unknown>)
 }
 
+// Labelling runs app-wide, not only while its panels are open. Started after
+// the URL state above, so a draft carried in the URL isn't overwritten.
+if (!showHome) useLabellingStore()
+
 // Keep flagLabels in sync with the active campaign schema whenever it changes
 // (covers campaign switches, uploads, admin panel edits)
 watch(() => campaignStore.schema?.flagLabels, (fl) => {
@@ -117,7 +122,7 @@ watchEffect(() => {
   const sampleId = campaignStore.currentSampleId
 
   const sampleObj: Record<string, unknown> = {}
-  if (sampleId)                            sampleObj.sample_id = sampleId
+  if (sampleId != null)                    sampleObj.sample_id = sampleId
   if (Object.keys(appStore.flags).length)  sampleObj.flags     = appStore.flags
   Object.assign(sampleObj, appStore.sampleMeta)
 

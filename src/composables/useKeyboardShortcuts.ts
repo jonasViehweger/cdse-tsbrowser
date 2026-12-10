@@ -1,5 +1,7 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useAppStore } from '../stores/app'
+import { useLabellingStore } from '../stores/labelling'
+import { observedDates } from './useTimeSeries'
 
 /** Returns true when keyboard focus is inside a text-entry element.
  *  All shortcuts are suppressed in this case so users can type freely. */
@@ -21,7 +23,7 @@ export function useKeyboardShortcuts(onToggleHelp: () => void) {
   const appStore = useAppStore()
 
   function navigate(delta: 1 | -1) {
-    const dates = appStore.chartDates
+    const dates = observedDates.value
     if (!dates.length) return
     const current = appStore.selectedDate
     if (!current) {
@@ -36,7 +38,7 @@ export function useKeyboardShortcuts(onToggleHelp: () => void) {
   }
 
   function jumpYear(direction: 1 | -1) {
-    const dates = appStore.chartDates
+    const dates = observedDates.value
     const current = appStore.selectedDate
     if (!dates.length || !current) return
     const target = new Date(current)
@@ -78,7 +80,8 @@ export function useKeyboardShortcuts(onToggleHelp: () => void) {
         break
       case 'n':
         e.preventDefault()
-        appStore.requestSaveAndNext()
+        // Looked up here, not at setup: App.vue starts the store after reading the URL.
+        useLabellingStore().saveAndNext()
         break
     }
   }

@@ -4,6 +4,7 @@ import type { CampaignParams, CampaignField, CampaignFeature, CampaignGeoJSON, S
 import type { Flags } from '../types/state'
 import { saveCampaignFeatures, loadCampaignFeatures, saveCampaignRecords, loadCampaignRecords, saveCampaignSchema, loadCampaignSchema } from '../utils/campaignIdb'
 import { deepEqual } from '../utils/url'
+import { sameCoordinate } from '../utils/coordinate'
 import { useAppStore } from './app'
 
 /**
@@ -71,17 +72,22 @@ export const useCampaignStore = defineStore('campaign', () => {
 
   const currentFields = computed<CampaignField[]>(() => schema.value?.fields ?? [])
 
+  /** Features by sample_id. Ids are numbers in some campaigns, so keys are strings. */
+  const featureById = computed(() => new Map(features.value.map(f => [String(f.properties.sample_id), f])))
+
+  /** The feature at a [lon, lat] coordinate, if any. */
+  function featureAt(coordinate: readonly [number, number]): CampaignFeature | undefined {
+    return features.value.find(f => sameCoordinate(f.geometry.coordinates, coordinate))
+  }
+
   /**
    * The sample_id of the feature at the current coordinate.
    * Falls back to appStore.urlSampleId for shared URLs where the recipient
    * doesn't have the campaign in their IDB (ephemeral mode, no features).
    */
-  const currentSampleId = computed<string | null>(() => {
-    const [lon, lat] = appStore.coordinate
-    return features.value.find(
-      f => f.geometry.coordinates[0] === lon && f.geometry.coordinates[1] === lat
-    )?.properties.sample_id ?? appStore.urlSampleId
-  })
+  const currentSampleId = computed<string | null>(() =>
+    featureAt(appStore.coordinate)?.properties.sample_id ?? appStore.urlSampleId
+  )
 
   /** Labelling status for each sample_id: 'unlabelled' | 'complete' */
   function labellingStatus(sampleId: string): 'unlabelled' | 'complete' {
@@ -344,6 +350,8 @@ export const useCampaignStore = defineStore('campaign', () => {
     isActive,
     currentFields,
     currentSampleId,
+    featureById,
+    featureAt,
     labellingStatus,
     loadFromIdb,
     loadEphemeral,

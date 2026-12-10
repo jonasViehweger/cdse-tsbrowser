@@ -173,27 +173,29 @@ function layerBody(instanceId: string, id: string, title: string, evalScript: st
   }
 }
 
-async function addLayers(instanceId: string): Promise<void> {
-  await authed(LAYERS_URL(instanceId), {
-    method: 'POST',
-    body: JSON.stringify(layerBody(instanceId, 'TRUE-COLOR', 'True Color', TRUE_COLOR_EVALSCRIPT)),
-  })
-  await authed(LAYERS_URL(instanceId), {
-    method: 'POST',
-    body: JSON.stringify(layerBody(instanceId, 'FALSE-COLOR', 'False Color (B08, B04, B03)', FALSE_COLOR_EVALSCRIPT)),
-  })
-  await authed(LAYERS_URL(instanceId), {
-    method: 'POST',
-    body: JSON.stringify(layerBody(instanceId, 'SWIR_FALSE_COLOR', 'False Color (B11, B08, B04)', SWIR_FALSE_COLOR_EVALSCRIPT)),
-  })
-  await authed(LAYERS_URL(instanceId), {
-    method: 'POST',
-    body: JSON.stringify(layerBody(instanceId, 'NDVI', 'NDVI', NDVI_EVALSCRIPT)),
-  })
-  await authed(LAYERS_URL(instanceId), {
-    method: 'POST',
-    body: JSON.stringify(layerBody(instanceId, 'NDMI', 'NDMI', NDMI_EVALSCRIPT)),
-  })
+/** The layers this app sets up in its instance. */
+const LAYERS: { id: string; title: string; evalScript: string }[] = [
+  { id: 'TRUE-COLOR', title: 'True Color', evalScript: TRUE_COLOR_EVALSCRIPT },
+  { id: 'FALSE-COLOR', title: 'False Color (B08, B04, B03)', evalScript: FALSE_COLOR_EVALSCRIPT },
+  { id: 'SWIR_FALSE_COLOR', title: 'False Color (B11, B08, B04)', evalScript: SWIR_FALSE_COLOR_EVALSCRIPT },
+  { id: 'NDVI', title: 'NDVI', evalScript: NDVI_EVALSCRIPT },
+  { id: 'NDMI', title: 'NDMI', evalScript: NDMI_EVALSCRIPT },
+]
+
+/**
+ * Add whichever of {@link LAYERS} the instance lacks. Also run for an instance
+ * that already existed, so one whose setup was interrupted gets completed.
+ */
+async function ensureLayers(instanceId: string): Promise<void> {
+  const res = await authed(LAYERS_URL(instanceId))
+  const existing = new Set((await res.json() as { id: string }[]).map(l => l.id))
+  for (const { id, title, evalScript } of LAYERS) {
+    if (existing.has(id)) continue
+    await authed(LAYERS_URL(instanceId), {
+      method: 'POST',
+      body: JSON.stringify(layerBody(instanceId, id, title, evalScript)),
+    })
+  }
 }
 
 export interface WmsLayer { id: string; title: string }
@@ -218,7 +220,7 @@ export async function ensureWmsInstance(): Promise<string> {
         const instances = await listInstances(domainAccountId)
         const existing = instances.find(i => i.name === INSTANCE_NAME)
         const instanceId = existing ? existing.id : await createInstance(domainAccountId)
-        if (!existing) await addLayers(instanceId)
+        await ensureLayers(instanceId)
         localStorage.setItem(INSTANCE_ID_KEY, instanceId)
         return instanceId
       } finally {

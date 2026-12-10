@@ -14,15 +14,15 @@
       <TimeSeriesChart
         ref="chartRef"
         :data="data"
-        :flags="flags"
-        :flag-labels="flagLabels"
+        :flags="appStore.flags"
+        :flag-labels="appStore.flagLabels"
         :selected-date="appStore.selectedDate"
-        :y-mode="yMode"
-        :y-min="yMin"
-        :y-max="yMax"
+        :y-mode="config.yMode"
+        :y-min="config.yMin"
+        :y-max="config.yMax"
         :unit="dataSource?.unit ?? ''"
         class="ts-chart"
-        @point-click="onPointClick"
+        @point-click="appStore.setSelectedDate"
       />
     </div>
 
@@ -34,51 +34,51 @@
     >
       <label class="field-row">
         <span class="field-label">Data source</span>
-        <select v-model="pendingDataSourceId" class="field-select">
+        <select v-model="draft.dataSourceId" class="field-select">
           <option v-for="ds in allDataSources" :key="ds.id" :value="ds.id">{{ ds.name }}</option>
         </select>
       </label>
 
       <label class="field-row toggle-row">
         <span class="field-label">Cloud mask</span>
-        <input v-model="pendingMaskClouds" type="checkbox" />
+        <input v-model="draft.maskClouds" type="checkbox" />
       </label>
 
-      <div v-if="pendingMaskClouds" class="field-row scl-row">
+      <div v-if="draft.maskClouds" class="field-row scl-row">
         <div class="scl-header">
           <span class="field-label">Keep classes</span>
           <button type="button" class="link-btn" @click="resetSclToDefault">Reset</button>
         </div>
         <div class="scl-grid">
           <label v-for="c in SCL_CLASSES" :key="c.value" class="scl-item">
-            <input v-model="pendingValidScl" type="checkbox" :value="c.value" />
+            <input v-model="draft.validSclClasses" type="checkbox" :value="c.value" />
             <span>{{ c.value }} — {{ c.label }}</span>
           </label>
         </div>
       </div>
 
-      <p v-if="pendingMaskClouds && pendingValidScl.length === 0" class="field-hint scl-hint">
+      <p v-if="draft.maskClouds && draft.validSclClasses.length === 0" class="field-hint scl-hint">
         With no classes selected every classified acquisition is masked out.
       </p>
 
       <label class="field-row">
         <span class="field-label">Y-axis</span>
-        <select v-model="pendingYMode" class="field-select">
+        <select v-model="draft.yMode" class="field-select">
           <option v-for="m in Y_MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
         </select>
       </label>
 
-      <div v-if="pendingYMode === 'manual'" class="field-row">
+      <div v-if="draft.yMode === 'manual'" class="field-row">
         <span class="field-label">Range</span>
         <input
-          v-model="pendingYMin"
+          v-model="draft.yMin"
           type="number"
           step="any"
           placeholder="min"
           class="field-input"
         />
         <input
-          v-model="pendingYMax"
+          v-model="draft.yMax"
           type="number"
           step="any"
           placeholder="max"
@@ -89,7 +89,7 @@
       <p v-if="manualRangeInvalid" class="field-hint">
         Enter a min below the max, or the axis will fall back to auto.
       </p>
-      <p v-else-if="pendingYMode === 'robust'" class="field-hint">
+      <p v-else-if="draft.yMode === 'robust'" class="field-hint">
         Ignores outliers (e.g. missed cloud/snow) when fitting the axis. Off-scale
         acquisitions are marked with a triangle at the plot edge.
       </p>
@@ -98,203 +98,126 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, toRef } from 'vue'
 import { useAppStore } from '../../stores/app'
-import { useLayoutStore } from '../../stores/layout'
-import { usePanelSettingsStore } from '../../stores/panelSettings'
 import { useTimeSeries } from '../../composables/useTimeSeries'
+import { usePanelAction, usePanelParams, type PanelProps } from '../../composables/usePanel'
+import { DATA_SOURCES, getDataSource } from '../../config/datasources'
 import {
-  useTimeSeriesConfig,
   Y_MODES,
   SCL_CLASSES,
   DEFAULT_VALID_SCL,
-  type YMode,
-} from './useTimeSeriesConfig'
+  DEFAULT_TIME_SERIES_CONFIG,
+  type TimeSeriesConfig,
+} from './timeSeriesConfig'
 import { computeRobustRange } from '../../utils/chartData'
 import { buildTimeSeriesCsv, downloadCsv, timeSeriesCsvFilename } from '../../utils/csv'
 import TimeSeriesChart from './TimeSeriesChart.vue'
 import PanelSettingsModal from '../../components/PanelSettingsModal.vue'
 
-// dockview-vue passes a single `params` prop containing both the user-defined
-// params (under params.params) and the panel API (under params.api).
-type UserParams = {
-  dataSourceId?: string
-  maskClouds?: boolean
-  validSclClasses?: number[]
-  yMode?: YMode
-  yMin?: number | null
-  yMax?: number | null
-}
-type PanelApi = {
-  id: string
-  updateParameters(p: Record<string, unknown>): void
-  setTitle(title: string): void
-  onDidDimensionsChange(listener: () => void): { dispose(): void }
-}
-
-const props = defineProps<{
-  params?: { params?: UserParams; api?: PanelApi }
-}>()
-
-const panelApi = () => props.params?.api
-const userParams = () => props.params?.params
+const props = defineProps<PanelProps<TimeSeriesConfig>>()
 
 const appStore = useAppStore()
-const layoutStore = useLayoutStore()
-const settingsStore = usePanelSettingsStore()
 
-const { dataSourceId, maskClouds, validSclClasses, yMode, yMin, yMax, dataSource, allDataSources } =
-  useTimeSeriesConfig({
-    dataSourceId: userParams()?.dataSourceId,
-    maskClouds: userParams()?.maskClouds,
-    validSclClasses: userParams()?.validSclClasses,
-    yMode: userParams()?.yMode,
-    yMin: userParams()?.yMin ?? null,
-    yMax: userParams()?.yMax ?? null,
-  })
+const config = usePanelParams(props, DEFAULT_TIME_SERIES_CONFIG)
+const dataSource = computed(() => getDataSource(config.dataSourceId))
+const allDataSources = DATA_SOURCES
 
-// ── Settings modal state ────────────────────────────────────────────────────
+function updateTitle() {
+  props.params?.api?.setTitle(dataSource.value?.name ?? 'Time Series')
+}
+watch(dataSource, updateTitle)
+
+// ── Settings modal ──────────────────────────────────────────────────────────
+
+/**
+ * The config being edited. yMin/yMax are kept as strings: <input type="number">
+ * yields '' when cleared, which must stay distinguishable from a genuine 0.
+ */
+type Draft = Omit<TimeSeriesConfig, 'yMin' | 'yMax'> & { yMin: string; yMax: string }
 
 const showSettings = ref(false)
-const pendingDataSourceId = ref(dataSourceId.value)
-const pendingMaskClouds = ref(maskClouds.value)
-const pendingValidScl = ref<number[]>([...validSclClasses.value])
-const pendingYMode = ref<YMode>(yMode.value)
-// Kept as strings: <input type="number"> yields '' when cleared, which must
-// stay distinguishable from a genuine 0.
-const pendingYMin = ref(yMin.value?.toString() ?? '')
-const pendingYMax = ref(yMax.value?.toString() ?? '')
+const draft = ref<Draft>(toDraft())
+
+function toDraft(): Draft {
+  return {
+    ...config,
+    validSclClasses: [...config.validSclClasses],
+    yMin: config.yMin?.toString() ?? '',
+    yMax: config.yMax?.toString() ?? '',
+  }
+}
 
 function parseBound(s: string): number | null {
-  const trimmed = s.trim()
+  const trimmed = String(s).trim()
   if (trimmed === '') return null
   const n = Number(trimmed)
   return Number.isFinite(n) ? n : null
 }
 
 const manualRangeInvalid = computed(() => {
-  if (pendingYMode.value !== 'manual') return false
-  const lo = parseBound(pendingYMin.value)
-  const hi = parseBound(pendingYMax.value)
-  if (lo == null || hi == null) return true
-  return lo >= hi
+  if (draft.value.yMode !== 'manual') return false
+  const lo = parseBound(draft.value.yMin)
+  const hi = parseBound(draft.value.yMax)
+  return lo == null || hi == null || lo >= hi
 })
 
 function resetSclToDefault() {
-  pendingValidScl.value = [...DEFAULT_VALID_SCL]
+  draft.value.validSclClasses = [...DEFAULT_VALID_SCL]
 }
 
 function openSettings() {
-  pendingDataSourceId.value = dataSourceId.value
-  pendingMaskClouds.value = maskClouds.value
-  pendingValidScl.value = [...validSclClasses.value]
-  pendingYMode.value = yMode.value
-  pendingYMin.value = yMin.value?.toString() ?? ''
-  pendingYMax.value = yMax.value?.toString() ?? ''
+  draft.value = toDraft()
   showSettings.value = true
 }
 
 function applySettings() {
-  dataSourceId.value = pendingDataSourceId.value
-  maskClouds.value = pendingMaskClouds.value
-  // Sort so the persisted order is stable regardless of click order.
-  validSclClasses.value = [...pendingValidScl.value].sort((a, b) => a - b)
-  yMode.value = pendingYMode.value
-  yMin.value = parseBound(pendingYMin.value)
-  yMax.value = parseBound(pendingYMax.value)
-  panelApi()?.setTitle(dataSource.value?.name ?? 'Time Series')
+  const d = draft.value
+  Object.assign(config, {
+    dataSourceId: d.dataSourceId,
+    maskClouds: d.maskClouds,
+    // Sorted so the persisted order is stable regardless of click order.
+    validSclClasses: [...d.validSclClasses].sort((a, b) => a - b),
+    yMode: d.yMode,
+    yMin: parseBound(d.yMin),
+    yMax: parseBound(d.yMax),
+  })
   showSettings.value = false
 }
 
-// ── Panel settings bridge ───────────────────────────────────────────────────
+usePanelAction(props, 'settings', openSettings)
+usePanelAction(props, 'download', downloadData)
 
-const panelId = computed(() => panelApi()?.id ?? '')
+// ── Data & display ──────────────────────────────────────────────────────────
 
-watch(panelId, (id, oldId) => {
-  if (oldId) settingsStore.unregister(oldId)
-  if (!id) return
-  settingsStore.register(id, 'settings', openSettings)
-  settingsStore.register(id, 'download', downloadData)
-}, { immediate: true })
+const { data, loading, error, canRetry, retry } = useTimeSeries(
+  dataSource,
+  toRef(config, 'maskClouds'),
+  toRef(config, 'validSclClasses'),
+)
 
-onUnmounted(() => {
-  if (panelId.value) settingsStore.unregister(panelId.value)
-})
-
-// ── Persist settings on change ──────────────────────────────────────────────
-
-// Keep dockview params in sync so toJSON() captures current settings,
-// then explicitly save — updateParameters() does not fire onDidLayoutChange.
-watch([dataSourceId, maskClouds, validSclClasses, yMode, yMin, yMax], () => {
-  panelApi()?.updateParameters({
-    dataSourceId: dataSourceId.value,
-    maskClouds: maskClouds.value,
-    validSclClasses: [...validSclClasses.value],
-    yMode: yMode.value,
-    yMin: yMin.value,
-    yMax: yMax.value,
-  })
-  layoutStore.saveLayout()
-})
-
-/** Both arrays are kept sorted, so an element-wise compare is enough. */
-function sameClasses(a: number[], b: number[]): boolean {
-  return a.length === b.length && a.every((v, i) => v === b[i])
-}
-
-// When dockview restores a layout via fromJSON(), it delivers params after
-// the component mounts. Sync them back into the local refs.
-watch(() => props.params?.params, (p) => {
-  if (!p) return
-  if (p.dataSourceId != null && p.dataSourceId !== dataSourceId.value)
-    dataSourceId.value = p.dataSourceId
-  if (p.maskClouds != null && p.maskClouds !== maskClouds.value)
-    maskClouds.value = p.maskClouds
-  if (p.validSclClasses != null && !sameClasses(p.validSclClasses, validSclClasses.value))
-    validSclClasses.value = [...p.validSclClasses]
-  if (p.yMode != null && p.yMode !== yMode.value) yMode.value = p.yMode
-  // yMin/yMax are legitimately null in non-manual modes, so compare directly
-  // rather than null-guarding — otherwise a cleared bound never restores.
-  if (p.yMin !== undefined && p.yMin !== yMin.value) yMin.value = p.yMin
-  if (p.yMax !== undefined && p.yMax !== yMax.value) yMax.value = p.yMax
-  nextTick(() => panelApi()?.setTitle(dataSource.value?.name ?? 'Time Series'))
+// Switching to manual with empty fields: seed them from the range the user is
+// currently looking at, so they adjust rather than guess from scratch.
+watch(() => draft.value.yMode, (mode) => {
+  const d = draft.value
+  if (mode !== 'manual' || d.yMin !== '' || d.yMax !== '') return
+  const seed = computeRobustRange(data.value)
+  if (!seed) return
+  d.yMin = seed[0].toPrecision(3)
+  d.yMax = seed[1].toPrecision(3)
 })
 
 const chartRef = ref<InstanceType<typeof TimeSeriesChart> | null>(null)
 let dimensionsListener: { dispose(): void } | undefined
 
 onMounted(() => {
-  if (dataSource.value) panelApi()?.setTitle(dataSource.value.name)
+  updateTitle()
   // The chart's observer belongs to the main window, so in a popout it can stall
   // until that window next renders. Dockview's event follows the popout's own resize.
-  dimensionsListener = panelApi()?.onDidDimensionsChange(() => chartRef.value?.resize())
+  dimensionsListener = props.params?.api?.onDidDimensionsChange(() => chartRef.value?.resize())
 })
 
 onUnmounted(() => dimensionsListener?.dispose())
-
-// ── Data & display ──────────────────────────────────────────────────────────
-
-const { data, loading, error, canRetry, retry } = useTimeSeries(dataSource, maskClouds, validSclClasses)
-
-// Switching to manual with empty fields: seed them from the range the user is
-// currently looking at, so they adjust rather than guess from scratch.
-watch(pendingYMode, (mode) => {
-  if (mode !== 'manual') return
-  if (pendingYMin.value !== '' || pendingYMax.value !== '') return
-  const seed = computeRobustRange(data.value)
-  if (!seed) return
-  pendingYMin.value = seed[0].toPrecision(3)
-  pendingYMax.value = seed[1].toPrecision(3)
-})
-
-watch(data, (pts) => appStore.setChartDates(pts.filter(p => p.value !== null).map(p => p.date)), { immediate: true })
-
-const flags = computed(() => appStore.flags)
-const flagLabels = computed(() => appStore.flagLabels)
-
-function onPointClick(date: string) {
-  appStore.setSelectedDate(date)
-}
 
 function downloadData() {
   const csv = buildTimeSeriesCsv(data.value, dataSource.value?.unit || 'value')

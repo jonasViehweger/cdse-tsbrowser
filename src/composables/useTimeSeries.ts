@@ -89,6 +89,20 @@ export function usePrefetchTimeSeries(targets: Ref<PrefetchTarget[]>) {
 }
 
 // ---------------------------------------------------------------------------
+// Observed dates — what keyboard navigation steps through
+// ---------------------------------------------------------------------------
+
+/** Dates with a value, per mounted time series. */
+const panelDates = reactive(new Map<symbol, string[]>())
+
+/** Sorted dates with a value in any open time series. */
+export const observedDates = computed(() => {
+  const all = new Set<string>()
+  for (const dates of panelDates.values()) dates.forEach(d => all.add(d))
+  return [...all].sort()
+})
+
+// ---------------------------------------------------------------------------
 
 export function useTimeSeries(
   dataSource: Ref<DataSource | undefined>,
@@ -140,6 +154,11 @@ export function useTimeSeries(
       })
       .sort((a, b) => a.date.localeCompare(b.date))
   })
+
+  watch(data, (points) => {
+    panelDates.set(needKey, points.filter(p => p.value !== null).map(p => p.date))
+  }, { immediate: true })
+  onScopeDispose(() => panelDates.delete(needKey))
 
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   // Only the latest fetch may write its result; earlier ones are superseded.

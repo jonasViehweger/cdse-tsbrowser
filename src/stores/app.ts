@@ -38,12 +38,8 @@ export const useAppStore = defineStore('app', () => {
    * in campaignStore.currentSampleId so the form renders correctly.
    */
   const urlSampleId = ref<string | null>(null)
-  /** Sorted list of all observed dates for the current location — set by the active TimeSeriesPanel. */
-  const chartDates = ref<string[]>([])
   /** Incremented each time keyboard shortcut 'f' is pressed, watched by FlagEditorPanel to focus its select. */
   const flagDropdownFocusTick = ref(0)
-  /** Incremented each time keyboard shortcut 'n' is pressed, watched by CampaignMapPanel to trigger Save & Next. */
-  const saveAndNextTick = ref(0)
 
   function setCoordinate(lon: number, lat: number) {
     coordinate.value = [lon, lat]
@@ -86,16 +82,8 @@ export const useAppStore = defineStore('app', () => {
     delete flags.value[date]
   }
 
-  function setChartDates(dates: string[]) {
-    chartDates.value = dates
-  }
-
   function requestFlagDropdownFocus() {
     flagDropdownFocusTick.value++
-  }
-
-  function requestSaveAndNext() {
-    saveAndNextTick.value++
   }
 
   return {
@@ -107,9 +95,7 @@ export const useAppStore = defineStore('app', () => {
     flagLabels,
     sampleMeta,
     urlSampleId,
-    chartDates,
     flagDropdownFocusTick,
-    saveAndNextTick,
     setCoordinate,
     setSelectedDate,
     setDateRange,
@@ -120,9 +106,7 @@ export const useAppStore = defineStore('app', () => {
     setMetaField,
     setFlag,
     removeFlag,
-    setChartDates,
     requestFlagDropdownFocus,
-    requestSaveAndNext,
     theme,
     effectiveTheme,
     toggleTheme,

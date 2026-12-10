@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseLatLon, formatLatLon } from './coordinate'
+import { parseLatLon, formatLatLon, sameCoordinate } from './coordinate'
 
 describe('parseLatLon', () => {
   it('parses a lat, lon pair', () => {
@@ -46,5 +46,17 @@ describe('formatLatLon', () => {
   it('round-trips through parseLatLon', () => {
     const parsed = parseLatLon(formatLatLon(15.0439, 47.3456))
     expect(parsed).toEqual({ ok: true, value: { lat: 47.3456, lon: 15.0439 } })
+  })
+})
+
+describe('sameCoordinate', () => {
+  it('matches a point after a round-trip through the URL precision', () => {
+    const original: [number, number] = [11.14641234567, 48.92071234567]
+    const fromUrl: [number, number] = [Number(original[0].toFixed(6)), Number(original[1].toFixed(6))]
+    expect(sameCoordinate(original, fromUrl)).toBe(true)
+  })
+
+  it('tells neighbouring points apart', () => {
+    expect(sameCoordinate([11.146412, 48.920712], [11.146414, 48.920712])).toBe(false)
   })
 })

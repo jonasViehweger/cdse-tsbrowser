@@ -343,11 +343,7 @@ function afterPull() {
   const count = campaignStore.features.length
   successText.value = `Loaded "${campaignStore.schema?.name}" with ${count} samples.`
 
-  const [lon, lat] = appStore.coordinate
-  const onSample = campaignStore.features.some(
-    f => f.geometry.coordinates[0] === lon && f.geometry.coordinates[1] === lat
-  )
-  if (count > 0 && !onSample) {
+  if (count > 0 && !campaignStore.featureAt(appStore.coordinate)) {
     const [flon, flat] = campaignStore.features[0].geometry.coordinates
     appStore.setCoordinate(flon, flat)
   }
