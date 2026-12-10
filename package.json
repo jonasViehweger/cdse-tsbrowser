@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "dockview-vue": "^5.1.0",
-    "leaflet": "2.0.0-beta.1",
+    "leaflet": "2.0.0-beta.6",
     "pinia": "^2.1.7",
     "uplot": "^1.6.32",
     "vue": "^3.5.0"
