@@ -1,5 +1,5 @@
-import type { BandName, BandTimeSeries, RawBands } from '../types/api'
-import { BAND_NAMES, fetchRawBands, type PartialBandSeries } from './statisticalApi'
+import { BAND_NAMES, type BandName, type BandTimeSeries, type RawBands } from '../types/api'
+import { fetchRawBands, type PartialBandSeries } from './statisticalApi'
 import type { Priority } from './requestScheduler'
 
 const CHUNK_PREFIX = 'cdse-bandchunk-'

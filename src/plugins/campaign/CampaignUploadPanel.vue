@@ -28,6 +28,8 @@ import { useAppStore } from '../../stores/app'
 import { useCampaignStore } from '../../stores/campaign'
 import type { CampaignGeoJSON } from '../../types/campaign'
 import { stringifyCampaign } from '../../utils/campaignJson'
+import { downloadBlob } from '../../utils/download'
+import { errorMessage } from '../../utils/error'
 
 const appStore = useAppStore()
 const campaignStore = useCampaignStore()
@@ -35,54 +37,48 @@ const campaignStore = useCampaignStore()
 const uploadError = ref('')
 const uploadSuccess = ref('')
 
-function onFileChange(evt: Event) {
+async function onFileChange(evt: Event) {
   uploadError.value = ''
   uploadSuccess.value = ''
-  const file = (evt.target as HTMLInputElement).files?.[0]
+  const input = evt.target as HTMLInputElement
+  const file = input.files?.[0]
   if (!file) return
-  const reader = new FileReader()
-  reader.onload = (e) => {
-    try {
-      const geojson = JSON.parse(e.target?.result as string)
-      if (geojson.type !== 'FeatureCollection') throw new Error('Not a FeatureCollection')
-
-      if (geojson.campaign) {
-        // Full campaign GeoJSON
-        const camp = geojson as CampaignGeoJSON
-        campaignStore.loadGeoJSON(camp).catch(() => {})
-        // Navigate to first feature
-        if (camp.features.length > 0) {
-          const [lon, lat] = camp.features[0].geometry.coordinates
-          appStore.setCoordinate(lon, lat)
-        }
-        uploadSuccess.value = `Loaded campaign "${camp.campaign.name}" with ${camp.features.length} samples.`
-      } else {
-        // Minimal GeoJSON — need schema from active campaign or prompt user
-        if (!campaignStore.isActive) {
-          uploadError.value = 'Load a campaign schema first, or use a full campaign GeoJSON.'
-          return
-        }
-        campaignStore.loadMinimalGeoJSON(geojson)
-        uploadSuccess.value = `Loaded ${geojson.features.length} sample points.`
-      }
-    } catch (err) {
-      uploadError.value = err instanceof Error ? err.message : 'Failed to parse file.'
-    }
-    ;(evt.target as HTMLInputElement).value = ''
+  try {
+    loadCampaign(JSON.parse(await file.text()))
+  } catch (e) {
+    uploadError.value = errorMessage(e)
   }
-  reader.readAsText(file)
+  // Cleared so choosing the same file again counts as a change.
+  input.value = ''
+}
+
+function loadCampaign(geojson: CampaignGeoJSON | (Omit<CampaignGeoJSON, 'campaign'> & { campaign?: undefined })) {
+  if (geojson.type !== 'FeatureCollection') throw new Error('Not a FeatureCollection')
+
+  if (geojson.campaign) {
+    // Full campaign GeoJSON
+    campaignStore.loadGeoJSON(geojson).catch(() => {})
+    // Navigate to first feature
+    if (geojson.features.length > 0) {
+      const [lon, lat] = geojson.features[0].geometry.coordinates
+      appStore.setCoordinate(lon, lat)
+    }
+    uploadSuccess.value = `Loaded campaign "${geojson.campaign.name}" with ${geojson.features.length} samples.`
+    return
+  }
+
+  // Minimal GeoJSON — the schema has to come from the active campaign
+  if (!campaignStore.isActive) {
+    throw new Error('Load a campaign schema first, or use a full campaign GeoJSON.')
+  }
+  campaignStore.loadMinimalGeoJSON(geojson)
+  uploadSuccess.value = `Loaded ${geojson.features.length} sample points.`
 }
 
 function doExport() {
   const geojson = campaignStore.exportGeoJSON(appStore.startDate, appStore.endDate)
-  const json = stringifyCampaign(geojson)
-  const blob = new Blob([json], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `${geojson.campaign.name.replace(/\s+/g, '_')}.geojson`
-  a.click()
-  URL.revokeObjectURL(url)
+  const blob = new Blob([stringifyCampaign(geojson)], { type: 'application/json' })
+  downloadBlob(`${geojson.campaign.name.replace(/\s+/g, '_')}.geojson`, blob)
 }
 </script>
 

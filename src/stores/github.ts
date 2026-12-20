@@ -1,11 +1,25 @@
 import { defineStore } from 'pinia'
-import { ref, computed, watch } from 'vue'
-import type { CampaignGeoJSON, GithubSource } from '../types/campaign'
-import { fetchCampaignFile, putCampaignFile, fetchLogin, GithubError } from '../services/githubApi'
-import { saveCampaignSource, loadCampaignSource } from '../utils/campaignIdb'
+import { ref, computed, watch, nextTick } from 'vue'
+import type { CampaignGeoJSON, CampaignParams, GithubSource } from '../types/campaign'
+import { fetchCampaignFile, putCampaignFile, fetchLogin, GithubError, type GithubErrorKind } from '../services/githubApi'
+import { saveCampaignSource, loadCampaignSource, loadCampaignSchema, findCampaignBySource } from '../utils/campaignIdb'
 import { stringifyCampaign } from '../utils/campaignJson'
-import { useCampaignStore } from './campaign'
+import { useCampaignStore, sameDefinition } from './campaign'
 import { useAppStore } from './app'
+import { useLabellingStore } from './labelling'
+import { errorMessage } from '../utils/error'
+
+/** Why what is open may not be what's on GitHub. */
+export interface LoadFailure {
+  /** Campaign this is about, or null when nothing could be opened. */
+  campaign: string | null
+  message: string
+  kind: GithubErrorKind
+  /** Whether the local copy is shown instead. */
+  hasCopy: boolean
+  /** When that copy was last in sync; null if unknown. */
+  syncedAt: number | null
+}
 
 const STORAGE_KEY = 'github-token'
 
@@ -39,6 +53,11 @@ export const useGithubStore = defineStore('github', () => {
    */
   const syncedRevision = ref(-1)
 
+  /** The campaign's definition as last seen on GitHub, if known. */
+  const syncedSchema = ref<CampaignParams | null>(null)
+
+  const failure = ref<LoadFailure | null>(null)
+
   const campaignStore = useCampaignStore()
   const appStore = useAppStore()
 
@@ -47,7 +66,16 @@ export const useGithubStore = defineStore('github', () => {
 
   /** True only when the pointer belongs to the campaign that's actually open. */
   const hasSource = computed(() =>
-    source.value !== null && sourceCampaign.value === campaignStore.schema?.name
+    source.value !== null && !campaignStore.readOnly && sourceCampaign.value === campaignStore.schema?.name
+  )
+  /** Set until the open campaign has been loaded from GitHub successfully. */
+  const loadFailure = computed(() =>
+    failure.value?.campaign === (campaignStore.schema?.name ?? null) ? failure.value : null
+  )
+  /** The form, flags or dates were changed here and not pushed, so pushing replaces GitHub's. */
+  const hasDefinitionChanges = computed(() =>
+    hasSource.value && syncedSchema.value !== null && campaignStore.schema !== null &&
+    !sameDefinition(syncedSchema.value, campaignStore.schema)
   )
   const isDirty = computed(() =>
     hasSource.value && campaignStore.revision !== syncedRevision.value
@@ -81,7 +109,7 @@ export const useGithubStore = defineStore('github', () => {
   async function connect(newToken: string, remember: boolean): Promise<void> {
     error.value = null
     const verified = await fetchLogin(newToken).catch((e: unknown) => {
-      error.value = messageOf(e)
+      error.value = errorMessage(e)
       throw e
     })
     token.value = newToken
@@ -110,10 +138,6 @@ export const useGithubStore = defineStore('github', () => {
 
   // ── Sync ───────────────────────────────────────────────────────────────────
 
-  function messageOf(e: unknown): string {
-    return e instanceof Error ? e.message : String(e)
-  }
-
   /**
    * Bumped whenever the source is set directly. An in-flight `restoreSource`
    * compares against it and drops its result if anything moved on meanwhile,
@@ -121,58 +145,187 @@ export const useGithubStore = defineStore('github', () => {
    */
   let sourceSeq = 0
 
-  function setSource(src: GithubSource, campaignName: string, revision: number) {
+  /**
+   * The running pull or push. Opening another campaign, or starting another
+   * operation, supersedes it: its result must no longer touch what is shown.
+   */
+  let currentOp = 0
+
+  function beginOp(kind: 'pulling' | 'pushing'): number {
+    status.value = kind
+    error.value = null
+    return ++currentOp
+  }
+
+  function endOp(op: number) {
+    if (op === currentOp) status.value = 'idle'
+  }
+
+  function remember(src: GithubSource, campaignName: string, schema: CampaignParams) {
+    saveCampaignSource(campaignName, { ...src, syncedAt: Date.now(), schema }).catch(() => {})
+  }
+
+  function setSource(src: GithubSource, campaignName: string, revision: number, schema: CampaignParams) {
     sourceSeq++
     source.value = src
     sourceCampaign.value = campaignName
     syncedRevision.value = revision
+    syncedSchema.value = schema
     lastSyncedAt.value = Date.now()
-    saveCampaignSource(campaignName, src).catch(() => {})
+    failure.value = null
+    remember(src, campaignName, schema)
+  }
+
+  function parseCampaign(text: string, path: string): CampaignGeoJSON {
+    let geojson: CampaignGeoJSON
+    try {
+      geojson = JSON.parse(text) as CampaignGeoJSON
+    } catch {
+      throw new GithubError(`${path} is not valid JSON.`, 'other')
+    }
+    if (geojson?.type !== 'FeatureCollection' || !Array.isArray(geojson.features)) {
+      throw new GithubError(`${path} is not a GeoJSON FeatureCollection.`, 'other')
+    }
+    if (!geojson.campaign) {
+      throw new GithubError(`${path} has no top-level "campaign" key — it isn't a campaign file.`, 'other')
+    }
+    return geojson
+  }
+
+  /** The local definition, if it was edited here since the last sync. */
+  async function editedSchema(file: CampaignParams, sha: string): Promise<CampaignParams | undefined> {
+    const { name } = file
+    const isOpen = campaignStore.schema?.name === name && !campaignStore.readOnly
+    const local = isOpen ? campaignStore.schema : await loadCampaignSchema(name)
+    if (!local || sameDefinition(local, file)) return undefined
+    const synced = await loadCampaignSource(name)
+    if (!synced) return undefined
+    // Without a remembered definition, an unchanged file still tells: any
+    // difference to it must have been made here.
+    const edited = synced.schema ? !sameDefinition(local, synced.schema) : synced.sha === sha
+    return edited ? local : undefined
   }
 
   /**
-   * Fetch the campaign file and load it.
+   * Fetch the campaign file and load it. Resolves to false if another campaign
+   * was opened in the meantime, in which case nothing is changed.
    *
-   * By default local labels win over the file's, so pulling never destroys
-   * unpushed work; `prefer: 'remote'` is the explicit "discard mine" path.
+   * By default what was edited here wins over the file, so pulling never
+   * destroys unpushed work; `prefer: 'remote'` is the explicit "discard mine" path.
    */
-  async function pull(src: GithubSource, opts?: { prefer?: 'local' | 'remote' }): Promise<void> {
-    status.value = 'pulling'
-    error.value = null
+  async function pull(src: GithubSource, opts?: { prefer?: 'local' | 'remote' }): Promise<boolean> {
+    const op = beginOp('pulling')
     try {
       const { text, sha } = await fetchCampaignFile(src, token.value || undefined)
+      if (op !== currentOp) return false
+      const geojson = parseCampaign(text, src.path)
+      const fileSchema: CampaignParams = geojson.campaign
+      const keepSchema = opts?.prefer === 'remote'
+        ? undefined
+        : await editedSchema(fileSchema, sha).catch(() => undefined)
+      if (op !== currentOp) return false
 
-      let geojson: CampaignGeoJSON
-      try {
-        geojson = JSON.parse(text) as CampaignGeoJSON
-      } catch {
-        throw new GithubError(`${src.path} is not valid JSON.`, 'other')
+      // Claimed before the campaign changes, so the watcher below leaves it alone.
+      sourceSeq++
+      source.value = { ...src, sha }
+      sourceCampaign.value = fileSchema.name
+      const { fileRevision } = await campaignStore.loadGeoJSON(geojson, { ...opts, keepSchema })
+      if (op !== currentOp) {
+        remember({ ...src, sha }, fileSchema.name, fileSchema)
+        return false
       }
-      if (geojson.type !== 'FeatureCollection') {
-        throw new GithubError(`${src.path} is not a GeoJSON FeatureCollection.`, 'other')
-      }
-      if (!geojson.campaign) {
-        throw new GithubError(
-          `${src.path} has no top-level "campaign" key — it isn't a campaign file.`,
-          'other',
-        )
-      }
+      // Discarding local labels includes the ones still in the form.
+      if (opts?.prefer === 'remote') useLabellingStore().reloadDraft()
 
-      const { fileRevision } = await campaignStore.loadGeoJSON(geojson, opts)
-
-      setSource({ ...src, sha }, geojson.campaign.name, fileRevision)
+      setSource({ ...src, sha }, fileSchema.name, fileRevision, fileSchema)
+      return true
     } catch (e) {
-      error.value = messageOf(e)
+      if (op !== currentOp) return false
+      error.value = errorMessage(e)
       throw e
     } finally {
-      status.value = 'idle'
+      endOp(op)
     }
   }
 
   /** Re-pull the current source. */
-  async function refresh(opts?: { prefer?: 'local' | 'remote' }): Promise<void> {
+  async function refresh(opts?: { prefer?: 'local' | 'remote' }): Promise<boolean> {
     if (!hasSource.value) throw new Error('No GitHub source configured for this campaign.')
-    await pull(source.value!, opts)
+    return pull(source.value!, opts)
+  }
+
+  // ── Opening ────────────────────────────────────────────────────────────────
+  //
+  // Opening a campaign that lives on GitHub always tries GitHub. When that fails
+  // the local copy may stand in, but never silently: `loadFailure` says so until
+  // a load succeeds.
+
+  function failedWith(e: unknown, hasCopy: boolean): LoadFailure {
+    return {
+      campaign: campaignStore.schema?.name ?? null,
+      message: errorMessage(e),
+      kind: e instanceof GithubError ? e.kind : 'other',
+      hasCopy,
+      syncedAt: hasCopy ? lastSyncedAt.value : null,
+    }
+  }
+
+  /**
+   * Open the campaign a `gh` link points to. `linkSchema` is the definition
+   * older links carry along, shown when there is nothing better.
+   */
+  async function openLink(src: GithubSource, linkSchema?: CampaignParams): Promise<void> {
+    try {
+      await pull(src)
+    } catch (e) {
+      const name = await findCampaignBySource(src).catch(() => null)
+      if (name && await campaignStore.loadFromIdb(name).catch(() => false)) {
+        await restoreSource(name)
+        failure.value = failedWith(e, true)
+        return
+      }
+      // Keep the pointer, for retrying and so the URL doesn't lose it.
+      sourceSeq++
+      source.value = src
+      sourceCampaign.value = linkSchema?.name ?? null
+      if (linkSchema) campaignStore.loadShared(linkSchema)
+      failure.value = failedWith(e, false)
+    }
+  }
+
+  /** Bring the campaign just opened from local storage up to date, if it has a source. */
+  async function checkForUpdates(): Promise<void> {
+    const name = campaignStore.schema?.name
+    if (!name || campaignStore.readOnly) return
+    if (sourceCampaign.value !== name) await restoreSource(name)
+    if (!hasSource.value || campaignStore.schema?.name !== name) return
+    try {
+      await pull(source.value!)
+    } catch (e) {
+      failure.value = failedWith(e, true)
+    }
+  }
+
+  /** Try again after a {@link loadFailure}. */
+  async function retry(): Promise<void> {
+    const failed = loadFailure.value
+    if (!failed || !source.value) return
+    const labelling = useLabellingStore()
+    const { startDate, endDate } = appStore
+    // Without a copy, the form and dates hold what came with the link.
+    if (!failed.hasCopy) labelling.keepDraftOnLoad(true)
+    try {
+      const loaded = await pull(source.value)
+      await nextTick()
+      if (!loaded || failed.hasCopy) return
+      appStore.setDateRange(startDate, endDate)
+      const draftIsEmpty = !Object.keys(appStore.flags).length && !Object.keys(appStore.sampleMeta).length
+      if (draftIsEmpty) labelling.goToFirstOpen()
+    } catch (e) {
+      failure.value = failedWith(e, failed.hasCopy)
+    } finally {
+      if (!failed.hasCopy) labelling.keepDraftOnLoad(false)
+    }
   }
 
   /** Commit the current campaign state back to its file. */
@@ -180,8 +333,8 @@ export const useGithubStore = defineStore('github', () => {
     if (!hasSource.value) throw new Error('No GitHub source configured for this campaign.')
     if (!token.value) throw new Error('Connect a GitHub token to push.')
 
-    status.value = 'pushing'
-    error.value = null
+    const op = beginOp('pushing')
+    const src = source.value!
     try {
       const geojson = campaignStore.exportGeoJSON(appStore.startDate, appStore.endDate)
       const text = stringifyCampaign(geojson)
@@ -189,19 +342,23 @@ export const useGithubStore = defineStore('github', () => {
       // Capture before the request: labelling can continue while it's in flight,
       // and that later work is genuinely unpushed.
       const pushedRevision = campaignStore.revision
+      const pushedSchema = campaignStore.schema!
+      const pushed = JSON.parse(text) as CampaignGeoJSON
 
-      const sha = await putCampaignFile(source.value!, text, message ?? defaultMessage(), token.value)
+      const sha = await putCampaignFile(src, text, message ?? defaultMessage(), token.value)
 
-      setSource({ ...source.value!, sha }, geojson.campaign.name, pushedRevision)
+      campaignStore.markPushed(pushed)
+      if (op === currentOp) setSource({ ...src, sha }, pushedSchema.name, pushedRevision, pushedSchema)
+      else remember({ ...src, sha }, pushedSchema.name, pushedSchema)
     } catch (e) {
-      if (e instanceof GithubError && e.kind === 'conflict') {
-        error.value = 'The file changed on GitHub since you last pulled. Pull first, then push again.'
-      } else {
-        error.value = messageOf(e)
+      if (op === currentOp) {
+        error.value = e instanceof GithubError && e.kind === 'conflict'
+          ? 'The file changed on GitHub since you last pulled. Pull first, then push again.'
+          : errorMessage(e)
       }
       throw e
     } finally {
-      status.value = 'idle'
+      endOp(op)
     }
   }
 
@@ -220,17 +377,30 @@ export const useGithubStore = defineStore('github', () => {
    * pointer when it has none. Nothing has been checked against the remote this
    * session, so the campaign is treated as unpushed rather than claimed in sync.
    */
-  async function restoreSource(campaignName: string): Promise<void> {
-    const seq = ++sourceSeq
+  function restoreSource(campaignName: string): Promise<void> {
+    // The watcher below and whoever opens the campaign both ask for this.
+    if (restoring?.name !== campaignName || restoring.seq !== sourceSeq) {
+      const seq = ++sourceSeq
+      restoring = { name: campaignName, seq, done: readStoredSource(campaignName, seq) }
+    }
+    return restoring.done
+  }
+
+  let restoring: { name: string; seq: number; done: Promise<void> } | null = null
+
+  async function readStoredSource(campaignName: string, seq: number): Promise<void> {
     const stored = await loadCampaignSource(campaignName).catch(() => null)
     // A pull (or another switch) landed while IDB was reading — that wins.
     if (seq !== sourceSeq) return
+    restoring = null
     if (campaignStore.schema?.name !== campaignName) return
 
-    source.value = stored
+    const { syncedAt = null, schema = null, ...src } = stored ?? {}
+    source.value = stored ? src as GithubSource : null
     sourceCampaign.value = stored ? campaignName : null
     syncedRevision.value = -1
-    lastSyncedAt.value = null
+    syncedSchema.value = schema
+    lastSyncedAt.value = syncedAt
   }
 
   function clearSource() {
@@ -238,6 +408,7 @@ export const useGithubStore = defineStore('github', () => {
     source.value = null
     sourceCampaign.value = null
     syncedRevision.value = -1
+    syncedSchema.value = null
     lastSyncedAt.value = null
     error.value = null
   }
@@ -247,12 +418,13 @@ export const useGithubStore = defineStore('github', () => {
    * one in the admin panel, or loading a file all land here, so no panel has to
    * remember to reconnect or clear the pointer itself.
    *
-   * A pull sets its own source, and it changes the campaign name on the way —
-   * so while one is in flight this stays out of the way.
+   * A pull claims its campaign before loading it, so it isn't affected. Any
+   * other change of campaign supersedes a pull or push still in flight.
    */
   watch(() => campaignStore.schema?.name, (name) => {
-    if (status.value !== 'idle') return
-    if (name === sourceCampaign.value) return
+    if (name === (sourceCampaign.value ?? undefined)) return
+    currentOp++
+    status.value = 'idle'
     if (!name) { clearSource(); return }
     restoreSource(name)
   })
@@ -267,6 +439,8 @@ export const useGithubStore = defineStore('github', () => {
     lastSyncedAt,
     isConnected,
     hasSource,
+    hasDefinitionChanges,
+    loadFailure,
     isBusy,
     isDirty,
     canPush,
@@ -276,6 +450,9 @@ export const useGithubStore = defineStore('github', () => {
     isPersisted,
     pull,
     refresh,
+    openLink,
+    checkForUpdates,
+    retry,
     push,
     defaultMessage,
     restoreSource,

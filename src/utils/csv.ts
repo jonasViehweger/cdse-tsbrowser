@@ -1,4 +1,5 @@
 import type { TimeSeriesPoint } from '../types/api'
+import { downloadBlob } from './download'
 
 /** Quote a field only when it could otherwise break the row. */
 function escapeField(value: string): string {
@@ -25,12 +26,7 @@ export function buildTimeSeriesCsv(points: TimeSeriesPoint[], valueColumn: strin
 export function downloadCsv(filename: string, content: string): void {
   // The BOM makes Excel read the file as UTF-8 rather than the local codepage.
   const blob = new Blob(['﻿', content], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
+  downloadBlob(filename, blob)
 }
 
 /** Filesystem-safe filename, e.g. `S2_NDVI_11.1464_48.9207_2020-01-01_2025-01-01.csv`. */

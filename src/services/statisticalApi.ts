@@ -1,11 +1,9 @@
-import type { BandName, RawBands } from '../types/api'
+import { BAND_NAMES, type BandName, type RawBands } from '../types/api'
 import { buildPixelPolygon } from '../utils/geometry'
 import { getValidToken } from './auth'
 import { acquireSlot, pauseFor, type Priority } from './requestScheduler'
 
 const STATISTICS_ENDPOINT = `${import.meta.env.VITE_API_BASE}/api/v1/statistics`
-
-export const BAND_NAMES: readonly BandName[] = ['B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B8A', 'B11', 'B12', 'SCL']
 
 // L2A reflectance is stored as UINT16 DN / 10000, so the DN is lossless.
 const REFLECTANCE_SCALE = 10000

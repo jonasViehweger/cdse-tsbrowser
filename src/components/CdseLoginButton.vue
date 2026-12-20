@@ -24,7 +24,7 @@
 <script setup lang="ts">
 import { ref, onUnmounted } from 'vue'
 import { loginWithCdse } from '../services/auth'
-import { invalidateWmsInstance } from '../services/wmsConfigApi'
+import { errorMessage } from '../utils/error'
 
 const host = location.host
 const device = ref<{ userCode: string; url: string } | null>(null)
@@ -46,11 +46,9 @@ async function login() {
         if (tab) tab.location.href = url
       },
     })
-    // The cached WMS instance may belong to a previous account and would 403.
-    invalidateWmsInstance()
   } catch (e) {
     tab?.close()
-    if (!abort?.signal.aborted) error.value = e instanceof Error ? e.message : String(e)
+    if (!abort?.signal.aborted) error.value = errorMessage(e)
   } finally {
     device.value = null
     abort = null

@@ -18,9 +18,12 @@ export const usePanelSettingsStore = defineStore('panelSettings', () => {
     actions[panelId] = { ...actions[panelId], [action]: fn }
   }
 
-  /** Drops every action for the panel — called when it unmounts or changes ID. */
-  function unregister(panelId: string) {
-    delete actions[panelId]
+  /** Drops one action for the panel, or all of them — called when it unmounts or changes ID. */
+  function unregister(panelId: string, action?: PanelAction) {
+    if (!action) { delete actions[panelId]; return }
+    const { [action]: _dropped, ...rest } = actions[panelId] ?? {}
+    if (Object.keys(rest).length) actions[panelId] = rest
+    else delete actions[panelId]
   }
 
   function run(panelId: string, action: PanelAction) {

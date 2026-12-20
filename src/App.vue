@@ -2,6 +2,7 @@
   <HomeView v-if="showHome" />
   <div v-else class="app-shell">
     <AppToolbar @open-settings="showSettings = true" @open-shortcuts="showShortcuts = true" />
+    <GithubWarning />
 
     <div class="dock-host">
       <DockviewVue
@@ -28,6 +29,7 @@ const themeReplitDark = {
 }
 import type { DockviewReadyEvent } from 'dockview-vue'
 import AppToolbar from './components/AppToolbar.vue'
+import GithubWarning from './components/GithubWarning.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import ShortcutsModal from './components/ShortcutsModal.vue'
 import HomeView from './views/HomeView.vue'
@@ -36,6 +38,7 @@ import { useAppStore } from './stores/app'
 import { useLayoutStore } from './stores/layout'
 import { useCampaignStore } from './stores/campaign'
 import { useGithubStore } from './stores/github'
+import { useLabellingStore } from './stores/labelling'
 import { parseUrl, serialiseUrl } from './utils/url'
 import { useKeyboardShortcuts } from './composables/useKeyboardShortcuts'
 import type { CampaignField } from './types/campaign'
@@ -101,9 +104,13 @@ if (campaignStore.schema?.flagLabels) {
 // Form field values: sample minus flags (sample_id stored separately for fallback)
 if (parsed.sample) {
   const { sample_id, flags: _flags, ...meta } = parsed.sample
-  if (sample_id) appStore.setUrlSampleId(sample_id as string)
+  if (sample_id != null) appStore.setUrlSampleId(sample_id as string)
   if (Object.keys(meta).length) appStore.setSampleMeta(meta as Record<string, unknown>)
 }
+
+// Labelling runs app-wide, not only while its panels are open. Started after
+// the URL state above, so a draft carried in the URL isn't overwritten.
+if (!showHome) useLabellingStore()
 
 // Keep flagLabels in sync with the active campaign schema whenever it changes
 // (covers campaign switches, uploads, admin panel edits)
@@ -117,13 +124,16 @@ watchEffect(() => {
   const sampleId = campaignStore.currentSampleId
 
   const sampleObj: Record<string, unknown> = {}
-  if (sampleId)                            sampleObj.sample_id = sampleId
+  if (sampleId != null)                    sampleObj.sample_id = sampleId
   if (Object.keys(appStore.flags).length)  sampleObj.flags     = appStore.flags
   Object.assign(sampleObj, appStore.sampleMeta)
 
-  // Build schema: full schema when campaign active, flagLabels-only otherwise
+  // A campaign on GitHub is only pointed to: the file defines it. Any other one
+  // has its definition in the URL, or whoever gets the link would have no form.
   let schemaObj: { campaign?: string; flagLabels?: Record<string, string>; fields?: CampaignField[] } | undefined
-  if (campaignStore.isActive && campaignStore.schema) {
+  if (githubStore.hasSource) {
+    schemaObj = undefined
+  } else if (campaignStore.schema) {
     schemaObj = {
       campaign:   campaignStore.schema.name,
       flagLabels: campaignStore.schema.flagLabels,
@@ -141,7 +151,7 @@ watchEffect(() => {
     selected: appStore.selectedDate,
     sample:   Object.keys(sampleObj).length ? sampleObj : undefined,
     schema:   schemaObj,
-    github:   githubStore.source,
+    github:   githubStore.hasSource || githubStore.loadFailure ? githubStore.source : null,
   })
   history.replaceState(null, '', url)
 })

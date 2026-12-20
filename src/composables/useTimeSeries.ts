@@ -2,9 +2,10 @@ import { ref, computed, watch, reactive, onScopeDispose, type Ref } from 'vue'
 import { useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'
 import { fetchBandTimeSeries, prefetchBandTimeSeries, type PrefetchNeed, type PrefetchTarget } from '../services/bandCache'
-import { BAND_NAMES, isRetriableError } from '../services/statisticalApi'
-import type { BandName, BandTimeSeries, TimeSeriesPoint } from '../types/api'
+import { isRetriableError } from '../services/statisticalApi'
+import { BAND_NAMES, type BandName, type BandTimeSeries, type TimeSeriesPoint } from '../types/api'
 import type { DataSource } from '../types/datasource'
+import { errorMessage } from '../utils/error'
 
 const MOCK = import.meta.env.VITE_MOCK === 'true'
 
@@ -89,6 +90,20 @@ export function usePrefetchTimeSeries(targets: Ref<PrefetchTarget[]>) {
 }
 
 // ---------------------------------------------------------------------------
+// Observed dates — what keyboard navigation steps through
+// ---------------------------------------------------------------------------
+
+/** Dates with a value, per mounted time series. */
+const panelDates = reactive(new Map<symbol, string[]>())
+
+/** Sorted dates with a value in any open time series. */
+export const observedDates = computed(() => {
+  const all = new Set<string>()
+  for (const dates of panelDates.values()) dates.forEach(d => all.add(d))
+  return [...all].sort()
+})
+
+// ---------------------------------------------------------------------------
 
 export function useTimeSeries(
   dataSource: Ref<DataSource | undefined>,
@@ -141,6 +156,11 @@ export function useTimeSeries(
       .sort((a, b) => a.date.localeCompare(b.date))
   })
 
+  watch(data, (points) => {
+    panelDates.set(needKey, points.filter(p => p.value !== null).map(p => p.date))
+  }, { immediate: true })
+  onScopeDispose(() => panelDates.delete(needKey))
+
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   // Only the latest fetch may write its result; earlier ones are superseded.
   let fetchId = 0
@@ -168,7 +188,7 @@ export function useTimeSeries(
       loadedBands.value = MOCK ? BAND_NAMES : bands
     } catch (e) {
       if (id !== fetchId) return
-      error.value = e instanceof Error ? e.message : String(e)
+      error.value = errorMessage(e)
       canRetry.value = isRetriableError(e)
       bandData.value = null
       loadedBands.value = []

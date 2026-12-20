@@ -1,6 +1,4 @@
-import { ref, computed } from 'vue'
-import { DATA_SOURCES, getDataSource } from '../../config/datasources'
-import type { DataSource } from '../../types/datasource'
+import { DATA_SOURCES } from '../../config/datasources'
 
 /**
  * How the y-axis range is chosen:
@@ -45,24 +43,11 @@ export interface TimeSeriesConfig {
   yMax: number | null
 }
 
-export function useTimeSeriesConfig(initial: Partial<TimeSeriesConfig> = {}) {
-  const dataSourceId = ref(initial.dataSourceId ?? DATA_SOURCES[0].id)
-  const maskClouds = ref(initial.maskClouds ?? true)
-  const validSclClasses = ref<number[]>(initial.validSclClasses ?? [...DEFAULT_VALID_SCL])
-  const yMode = ref<YMode>(initial.yMode ?? 'robust')
-  const yMin = ref<number | null>(initial.yMin ?? null)
-  const yMax = ref<number | null>(initial.yMax ?? null)
-
-  const dataSource = computed<DataSource | undefined>(() => getDataSource(dataSourceId.value))
-
-  return {
-    dataSourceId,
-    maskClouds,
-    validSclClasses,
-    yMode,
-    yMin,
-    yMax,
-    dataSource,
-    allDataSources: DATA_SOURCES,
-  }
+export const DEFAULT_TIME_SERIES_CONFIG: TimeSeriesConfig = {
+  dataSourceId: DATA_SOURCES[0].id,
+  maskClouds: true,
+  validSclClasses: DEFAULT_VALID_SCL,
+  yMode: 'robust',
+  yMin: null,
+  yMax: null,
 }

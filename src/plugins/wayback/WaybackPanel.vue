@@ -27,33 +27,26 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import * as L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
 import { useAppStore } from '../../stores/app'
 import {
   loadReleasesWithDates,
   waybackTileUrl,
   type WaybackRelease,
 } from '../../services/waybackApi'
-import { basemapUrl } from '../../utils/basemap'
-import { buildPixelPolygon } from '../../utils/geometry'
 import { useMapPointPicker } from '../../composables/useMapPointPicker'
+import { useLeafletMap } from '../../composables/useLeafletMap'
+import type { PanelProps } from '../../composables/usePanel'
+import { errorMessage } from '../../utils/error'
 
-const props = defineProps<{
-  params?: {
-    params?: Record<string, unknown>
-    api?: {
-      updateParameters(p: Record<string, unknown>): void
-      onDidDimensionsChange(listener: () => void): { dispose(): void }
-    }
-  }
-}>()
+const props = defineProps<PanelProps<{ selectedLayerNumber: number }>>()
 
 const appStore = useAppStore()
 const pointPicker = useMapPointPicker()
 
 const mapEl = ref<HTMLDivElement | null>(null)
+const leaflet = useLeafletMap(mapEl, props, { zoom: 17, pixelMarker: true, follow: 'offscreen' })
 /** Only releases whose date has arrived, deduplicated, newest acquisition first. */
 const releases = ref<WaybackRelease[]>([])
 /** Releases the walk has found whose date is still in flight. */
@@ -72,43 +65,17 @@ const statusText = computed(() => {
   return `${found} release${found === 1 ? '' : 's'}`
 })
 
-let map: L.LeafletMap | null = null
-let basemap: L.TileLayer | null = null
 let tileLayer: L.TileLayer | null = null
-let marker: L.Polygon | null = null
-let resizeObserver: ResizeObserver | null = null
-let dimensionsListener: { dispose(): void } | undefined
-
-function initMap() {
-  if (!mapEl.value || map) return
-  const [lon, lat] = appStore.coordinate
-  map = new L.LeafletMap(mapEl.value, { zoomControl: true, attributionControl: false }).setView([lat, lon], 17)
-  basemap = new L.TileLayer(basemapUrl(), { maxZoom: 19 }).addTo(map)
-  marker = new L.Polygon(
-    buildPixelPolygon(lon, lat).coordinates[0].map(([lng, la]) => [la, lng] as L.LatLngExpression),
-    { color: '#ffff00', fillOpacity: 0, weight: 2 },
-  ).addTo(map)
-  pointPicker.attach(map)
-  resizeObserver = new ResizeObserver(() => map?.invalidateSize())
-  resizeObserver.observe(mapEl.value)
-  // The observer belongs to the main window, so in a popout it can stall until
-  // that window next renders. Dockview's event follows the popout's own resize.
-  dimensionsListener = props.params?.api?.onDidDimensionsChange(() => map?.invalidateSize())
-}
 
 function setTileLayer(layerNumber: number) {
+  const map = leaflet.map
   if (!map) return
-  if (tileLayer) {
-    map.removeLayer(tileLayer)
-    tileLayer = null
-  }
+  tileLayer?.remove()
   tileLayer = new L.TileLayer(waybackTileUrl(layerNumber), {
     maxZoom: 20,
     maxNativeZoom: 20,
-  })
-  // Insert below the marker layer so the marker stays on top
-  tileLayer.addTo(map)
-  if (marker) marker.bringToFront()
+  }).addTo(map)
+  leaflet.raisePixelMarker()
 }
 
 function selectRelease(layerNumber: number) {
@@ -203,39 +170,17 @@ async function loadReleases() {
   } catch (e) {
     if (token !== loadToken) return
     phase.value = 'error'
-    errorDetail.value = e instanceof Error ? e.message : String(e)
+    errorDetail.value = errorMessage(e)
   }
 }
 
 // Reload when the sample coordinate changes
 watch(() => appStore.coordinate, loadReleases, { deep: true })
 
-// Swap basemap when theme changes
-watch(() => appStore.theme, () => { basemap?.setUrl(basemapUrl()) })
-
-// Update marker position when coordinate changes. Recentring is limited to
-// off-screen points so a pick inside the view leaves the map where it is.
-watch(
-  () => appStore.coordinate,
-  ([lon, lat]) => {
-    marker?.setLatLngs(buildPixelPolygon(lon, lat).coordinates[0].map(([lng, la]) => [la, lng] as L.LatLngExpression))
-    if (map && !map.getBounds().contains([lat, lon])) map.panTo([lat, lon])
-  },
-)
-
 onMounted(() => {
-  initMap()
+  const map = leaflet.init()
+  if (map) pointPicker.attach(map)
   loadReleases()
-})
-
-onUnmounted(() => {
-  resizeObserver?.disconnect()
-  dimensionsListener?.dispose()
-  map?.remove()
-  map = null
-  basemap = null
-  tileLayer = null
-  marker = null
 })
 </script>
 

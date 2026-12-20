@@ -54,6 +54,7 @@
         <option value="">— none —</option>
         <option v-for="name in campaignNames" :key="name" :value="name">{{ name }}</option>
       </select>
+      <span v-if="githubStore.status === 'pulling'" class="campaign-label">Checking GitHub…</span>
     </div>
 
     <!-- Add Panel dropdown -->
@@ -91,10 +92,11 @@ import { disconnect } from '../services/auth'
 import { useAppStore } from '../stores/app'
 import { useLayoutStore } from '../stores/layout'
 import { useCampaignStore } from '../stores/campaign'
+import { useGithubStore } from '../stores/github'
+import { useLabellingStore } from '../stores/labelling'
 import { PANEL_PLUGINS, type PanelPlugin } from '../plugins/registry'
 import { LAYOUT_PRESETS } from '../layout/presets'
 import { listCampaignNames } from '../utils/campaignIdb'
-import type { SampleRecord } from '../types/campaign'
 
 defineEmits<{ openSettings: []; openShortcuts: [] }>()
 
@@ -102,6 +104,8 @@ const appStore = useAppStore()
 const authStore = useAuthStore()
 const layoutStore = useLayoutStore()
 const campaignStore = useCampaignStore()
+const labellingStore = useLabellingStore()
+const githubStore = useGithubStore()
 
 const campaignNames = ref<string[]>([])
 
@@ -119,33 +123,21 @@ async function refreshCampaignNames() {
 }
 
 async function onCampaignChange(e: Event) {
-  const name = (e.target as HTMLSelectElement).value
+  const select = e.target as HTMLSelectElement
+  const name = select.value
 
-  // Auto-save current draft before switching campaigns
-  const prevSampleId = campaignStore.currentSampleId
-  if (prevSampleId && campaignStore.isActive && !campaignStore.isEphemeral) {
-    const record: SampleRecord = { ...appStore.sampleMeta }
-    if (Object.keys(appStore.flags).length) record.flags = appStore.flags
-    campaignStore.saveSampleRecord(prevSampleId, record)
+  // Keep the current draft before switching campaigns
+  if (!labellingStore.saveDraft() &&
+      !window.confirm('Your changes to this sample cannot be saved, because this campaign is read-only. Discard them?')) {
+    select.value = campaignStore.schema?.name ?? ''
+    return
   }
 
   if (!name) { campaignStore.clear(); return }
   await campaignStore.loadFromIdb(name)
-
-  // Only navigate to first unlabelled if the current coordinate isn't already in this campaign
-  const [lon, lat] = appStore.coordinate
-  const alreadyHere = campaignStore.features.some(
-    f => f.geometry.coordinates[0] === lon && f.geometry.coordinates[1] === lat
-  )
-  if (!alreadyHere) {
-    const firstFeat = campaignStore.features.find(
-      f => campaignStore.labellingStatus(f.properties.sample_id) === 'unlabelled'
-    ) ?? campaignStore.features[0]
-    if (firstFeat) {
-      const [flon, flat] = firstFeat.geometry.coordinates
-      appStore.setCoordinate(flon, flat)
-    }
-  }
+  labellingStore.goToFirstOpen()
+  // The local copy shows right away; this brings it up to date or warns that it isn't.
+  await githubStore.checkForUpdates()
 }
 
 watch(() => campaignStore.schema?.name, refreshCampaignNames)
@@ -223,14 +215,23 @@ function deleteCurrentLayout() {
   if (id) layoutStore.deleteUserLayout(id)
 }
 
-let panelCounter = 0
+/**
+ * First `<plugin>-<n>` id not in use. A counter would restart at 1 on every
+ * load while the restored layout may already hold `mapPanel-1`.
+ */
+function freePanelId(pluginId: string, api: NonNullable<typeof layoutStore.api>): string {
+  for (let n = 1; ; n++) {
+    const id = `${pluginId}-${n}`
+    if (!api.getPanel(id)) return id
+  }
+}
 
 function addPanel(plugin: PanelPlugin) {
   dropdownOpen.value = false
   const api = layoutStore.api
   if (!api) return
 
-  const id = plugin.singleton ? plugin.id : `${plugin.id}-${++panelCounter}`
+  const id = plugin.singleton ? plugin.id : freePanelId(plugin.id, api)
   api.addPanel({
     id,
     component: plugin.id,

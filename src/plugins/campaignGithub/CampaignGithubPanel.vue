@@ -108,10 +108,16 @@
       <template v-if="githubStore.hasSource">
         <div class="sync-status">
           <span :class="githubStore.isDirty ? 'dot-dirty' : 'dot-clean'"></span>
-          <span v-if="githubStore.isDirty">Unpushed local changes</span>
+          <span v-if="githubStore.loadFailure">Not up to date with GitHub — loading failed</span>
+          <span v-else-if="githubStore.isDirty">Unpushed local changes</span>
           <span v-else>In sync{{ syncedAgo ? ` — pulled ${syncedAgo}` : '' }}</span>
           <a :href="webUrl" target="_blank" rel="noopener" class="link-out">view on GitHub ↗</a>
         </div>
+
+        <p v-if="githubStore.hasDefinitionChanges" class="hint">
+          Your form, flags or dates differ from the ones on GitHub. Pushing replaces those;
+          links you share show GitHub's until then.
+        </p>
 
         <div v-if="githubStore.canPush" class="field-row">
           <input
@@ -164,6 +170,7 @@ import {
   listCampaignFiles,
 } from '../../services/githubApi'
 import type { RepoRef } from '../../services/githubApi'
+import { errorMessage } from '../../utils/error'
 
 const appStore = useAppStore()
 const campaignStore = useCampaignStore()
@@ -264,7 +271,7 @@ async function doBrowse() {
 
     await loadFiles(resolved?.path ?? '')
   } catch (e) {
-    githubStore.error = e instanceof Error ? e.message : String(e)
+    githubStore.error = errorMessage(e)
   } finally {
     browsing.value = false
   }
@@ -289,7 +296,7 @@ async function loadFiles(preferPath = '') {
   } catch (e) {
     files.value = []
     selectedPath.value = ''
-    githubStore.error = e instanceof Error ? e.message : String(e)
+    githubStore.error = errorMessage(e)
   } finally {
     browsing.value = false
   }
@@ -306,13 +313,13 @@ async function doLoadSelected() {
   if (!repo.value || !selectedPath.value) return
   successText.value = ''
   try {
-    await githubStore.pull({
+    const loaded = await githubStore.pull({
       owner: repo.value.owner,
       repo: repo.value.repo,
       ref: selectedBranch.value,
       path: selectedPath.value,
     })
-    afterPull()
+    if (loaded) afterPull()
   } catch { /* githubStore.error carries the message */ }
 }
 
@@ -324,17 +331,17 @@ async function doLoad() {
     return
   }
   try {
-    await githubStore.pull(src)
-    afterPull()
+    const loaded = await githubStore.pull(src)
+    if (loaded) afterPull()
   } catch { /* githubStore.error carries the message */ }
 }
 
 async function doPull() {
   successText.value = ''
   try {
-    await githubStore.refresh({ prefer: overwriteLocal.value ? 'remote' : 'local' })
+    const loaded = await githubStore.refresh({ prefer: overwriteLocal.value ? 'remote' : 'local' })
     overwriteLocal.value = false
-    afterPull()
+    if (loaded) afterPull()
   } catch { /* githubStore.error carries the message */ }
 }
 
@@ -343,11 +350,7 @@ function afterPull() {
   const count = campaignStore.features.length
   successText.value = `Loaded "${campaignStore.schema?.name}" with ${count} samples.`
 
-  const [lon, lat] = appStore.coordinate
-  const onSample = campaignStore.features.some(
-    f => f.geometry.coordinates[0] === lon && f.geometry.coordinates[1] === lat
-  )
-  if (count > 0 && !onSample) {
+  if (count > 0 && !campaignStore.featureAt(appStore.coordinate)) {
     const [flon, flat] = campaignStore.features[0].geometry.coordinates
     appStore.setCoordinate(flon, flat)
   }

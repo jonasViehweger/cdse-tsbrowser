@@ -39,3 +39,17 @@ export function parseLatLon(raw: string): ParseResult {
 export function formatLatLon(lon: number, lat: number, digits = 6): string {
   return `${lat.toFixed(digits)}, ${lon.toFixed(digits)}`
 }
+
+/**
+ * Half a unit in the sixth decimal, the precision coordinates are written to
+ * the URL with. Anything closer counts as the same point (about 5 cm).
+ */
+const SAME_POINT_DEG = 5e-7
+
+/**
+ * Whether two [lon, lat] pairs name the same point. Exact float comparison
+ * fails once one of them went through the URL and came back rounded.
+ */
+export function sameCoordinate(a: readonly [number, number], b: readonly [number, number]): boolean {
+  return Math.abs(a[0] - b[0]) <= SAME_POINT_DEG && Math.abs(a[1] - b[1]) <= SAME_POINT_DEG
+}
