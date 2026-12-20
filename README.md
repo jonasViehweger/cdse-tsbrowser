@@ -26,7 +26,7 @@ The interface offers different conceptual usage modes.
 1. Viewing mode
 2. Campaign mode
 
-Sampled points for both modes can be shared by simply sharing the current URL. 
+Sampled points for both modes can be shared by simply sharing the current URL. For a campaign on GitHub the URL points to the campaign file, so whoever opens it needs access to the repository. 
 
 This is an example for a simple point in "viewing mode":
 

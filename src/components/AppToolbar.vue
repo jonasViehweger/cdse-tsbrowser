@@ -54,6 +54,7 @@
         <option value="">— none —</option>
         <option v-for="name in campaignNames" :key="name" :value="name">{{ name }}</option>
       </select>
+      <span v-if="githubStore.status === 'pulling'" class="campaign-label">Checking GitHub…</span>
     </div>
 
     <!-- Add Panel dropdown -->
@@ -91,6 +92,7 @@ import { disconnect } from '../services/auth'
 import { useAppStore } from '../stores/app'
 import { useLayoutStore } from '../stores/layout'
 import { useCampaignStore } from '../stores/campaign'
+import { useGithubStore } from '../stores/github'
 import { useLabellingStore } from '../stores/labelling'
 import { PANEL_PLUGINS, type PanelPlugin } from '../plugins/registry'
 import { LAYOUT_PRESETS } from '../layout/presets'
@@ -103,6 +105,7 @@ const authStore = useAuthStore()
 const layoutStore = useLayoutStore()
 const campaignStore = useCampaignStore()
 const labellingStore = useLabellingStore()
+const githubStore = useGithubStore()
 
 const campaignNames = ref<string[]>([])
 
@@ -125,7 +128,7 @@ async function onCampaignChange(e: Event) {
 
   // Keep the current draft before switching campaigns
   if (!labellingStore.saveDraft() &&
-      !window.confirm('Your changes to this sample cannot be saved, because the campaign differs from your local copy. Discard them?')) {
+      !window.confirm('Your changes to this sample cannot be saved, because this campaign is read-only. Discard them?')) {
     select.value = campaignStore.schema?.name ?? ''
     return
   }
@@ -133,6 +136,8 @@ async function onCampaignChange(e: Event) {
   if (!name) { campaignStore.clear(); return }
   await campaignStore.loadFromIdb(name)
   labellingStore.goToFirstOpen()
+  // The local copy shows right away; this brings it up to date or warns that it isn't.
+  await githubStore.checkForUpdates()
 }
 
 watch(() => campaignStore.schema?.name, refreshCampaignNames)

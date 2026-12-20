@@ -56,6 +56,14 @@ export interface GithubSource {
   sha?: string
 }
 
+/** A campaign's GitHub source as remembered locally, with what was there last time. */
+export interface StoredSource extends GithubSource {
+  /** Epoch ms of the last pull or push. Missing on entries from earlier versions. */
+  syncedAt?: number
+  /** The definition as of then, to tell local edits to it from changes on GitHub. */
+  schema?: CampaignParams
+}
+
 /** Full campaign GeoJSON (top-level `campaign` key + features). */
 export interface CampaignGeoJSON {
   type: 'FeatureCollection'

@@ -2,6 +2,7 @@
   <HomeView v-if="showHome" />
   <div v-else class="app-shell">
     <AppToolbar @open-settings="showSettings = true" @open-shortcuts="showShortcuts = true" />
+    <GithubWarning />
 
     <div class="dock-host">
       <DockviewVue
@@ -28,6 +29,7 @@ const themeReplitDark = {
 }
 import type { DockviewReadyEvent } from 'dockview-vue'
 import AppToolbar from './components/AppToolbar.vue'
+import GithubWarning from './components/GithubWarning.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import ShortcutsModal from './components/ShortcutsModal.vue'
 import HomeView from './views/HomeView.vue'
@@ -126,9 +128,12 @@ watchEffect(() => {
   if (Object.keys(appStore.flags).length)  sampleObj.flags     = appStore.flags
   Object.assign(sampleObj, appStore.sampleMeta)
 
-  // Build schema: full schema when campaign active, flagLabels-only otherwise
+  // A campaign on GitHub is only pointed to: the file defines it. Any other one
+  // has its definition in the URL, or whoever gets the link would have no form.
   let schemaObj: { campaign?: string; flagLabels?: Record<string, string>; fields?: CampaignField[] } | undefined
-  if (campaignStore.isActive && campaignStore.schema) {
+  if (githubStore.hasSource) {
+    schemaObj = undefined
+  } else if (campaignStore.schema) {
     schemaObj = {
       campaign:   campaignStore.schema.name,
       flagLabels: campaignStore.schema.flagLabels,
@@ -146,7 +151,7 @@ watchEffect(() => {
     selected: appStore.selectedDate,
     sample:   Object.keys(sampleObj).length ? sampleObj : undefined,
     schema:   schemaObj,
-    github:   githubStore.source,
+    github:   githubStore.hasSource || githubStore.loadFailure ? githubStore.source : null,
   })
   history.replaceState(null, '', url)
 })

@@ -1,5 +1,5 @@
 import { toRaw } from 'vue'
-import type { CampaignFeature, CampaignParams, GithubSource, SampleRecord } from '../types/campaign'
+import type { CampaignFeature, CampaignParams, GithubSource, SampleRecord, StoredSource } from '../types/campaign'
 
 const DB_NAME = 'cdse-tsbrowser'
 const DB_VERSION = 4  // bumped to add campaign-sources store
@@ -68,8 +68,22 @@ export const listCampaignNames = () => idbKeys('campaign-schemas')
 
 // ── Sources (where a campaign came from) ─────────────────────────────────────
 
-export const saveCampaignSource = (name: string, source: GithubSource) => idbPut('campaign-sources', name, source)
-export const loadCampaignSource = (name: string) => idbGet<GithubSource>('campaign-sources', name)
+export const saveCampaignSource = (name: string, source: StoredSource) => idbPut('campaign-sources', name, source)
+export const loadCampaignSource = (name: string) => idbGet<StoredSource>('campaign-sources', name)
+
+/** The campaign last synced with this file, or null. The most recent one if it was renamed. */
+export async function findCampaignBySource(src: GithubSource): Promise<string | null> {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  let found: { name: string; syncedAt: number } | null = null
+  for (const name of await idbKeys('campaign-sources')) {
+    const stored = await loadCampaignSource(name)
+    if (!stored || !same(stored.owner, src.owner) || !same(stored.repo, src.repo)) continue
+    if (stored.path !== src.path || stored.ref !== src.ref) continue
+    const syncedAt = stored.syncedAt ?? 0
+    if (!found || syncedAt > found.syncedAt) found = { name, syncedAt }
+  }
+  return found?.name ?? null
+}
 
 // ── Features ────────────────────────────────────────────────────────────────
 

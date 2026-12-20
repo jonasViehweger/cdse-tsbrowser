@@ -8,7 +8,7 @@ The app runs entirely in the browser (no backend, apart from the optional login 
 
 ## URL Schema
 
-The URL is the **complete, self-contained state** of what you are looking at. It contains enough information to reconstruct the full view from scratch — including the labelling schema — without any local state. This enables frictionless sharing: paste a URL to a colleague and they see exactly what you see.
+The URL holds the **state of what you are looking at**, so sharing an interpretation is as easy as pasting the URL to a colleague. It always carries the view and the labels of the current sample. The campaign itself comes from one place only: the GitHub file named by `gh`, or, for a campaign that isn't on GitHub, the definition embedded as `schema`.
 
 All parameter names are lowercase. Scalar fields are plain query parameters. Structured fields are URL-encoded JSON (not base64) so they remain inspectable in browser DevTools. JSON keys within structured fields use camelCase.
 
@@ -22,7 +22,8 @@ All parameter names are lowercase. Scalar fields are plain query parameters. Str
 | `end` | date | Time-series end date (YYYY-MM-DD) |
 | `selected` | date | Currently selected date |
 | `sample` | JSON | Per-sample observation data (sample_id, flags, field values) |
-| `schema` | JSON | Labelling schema — always fully embedded, never just a name reference |
+| `gh` | string | GitHub campaign file, as `owner/repo[@ref]:path` |
+| `schema` | JSON | Labelling schema, fully embedded. Only without `gh` |
 
 `start` and `end` are always top-level params — both for single-sample and campaign URLs. The campaign's date range is expressed via the same params.
 
@@ -34,7 +35,7 @@ All parameter names are lowercase. Scalar fields are plain query parameters. Str
 | `flagLabels` | dict | Key: Flag code, Value: Human-readable label |
 | `fields` | array | OPTIONAL: Ordered field definitions for the labelling form |
 
-`schema` is present whenever there are flag labels or a campaign active. When a campaign is active, the full schema (including `fields`) is always embedded so the URL is self-contained.
+`schema` is present when there are flag labels or a campaign is active, unless the campaign comes from GitHub: then the file defines it and the URL only has `gh`. Older links with both still work; their `schema` is only used when the file can't be loaded and there is no local copy.
 
 ### `sample` object
 
@@ -48,20 +49,25 @@ All parameter names are lowercase. Scalar fields are plain query parameters. Str
 
 ### Sharing workflow
 
-1. **User A** is labelling a campaign sample and is uncertain. They copy the URL.
-   - URL contains: `lon`/`lat`, `start`/`end`, `schema` (full schema including campaign name and field definitions), `sample` (current form values and flags, including `sample_id`).
-2. **User B** opens the URL. They may or may not have the campaign in their local IDB.
-   - If the campaign is in their IDB with a **matching schema** → loads from IDB, URL sample data shown as draft.
-   - If the campaign is in their IDB with a **mismatched schema** → URL data displayed but Save & Next is blocked with a schema mismatch error.
-   - If the campaign is **not in their IDB** → schema loaded ephemerally from the URL (not persisted), Save & Next is blocked.
+1. **User A** is labelling a campaign sample and is uncertain. They copy the URL, which contains the view, `sample` (current form values and flags) and `gh` or `schema`.
+2. **User B** opens the URL.
+   - With `gh`, the campaign is loaded from GitHub. If that fails, see below.
+   - With `schema`, the stored campaign of that name is opened if its definition is the same (dates aside). Otherwise the link's definition is shown **read-only**: nothing can be saved, and nothing is stored.
 3. User B edits the form, copies the new URL, sends it back.
-4. **User A** opens the returned URL. Their campaign loads from IDB (schemas match), URL sample data overrides the draft state for that sample. They hit Save & Next to commit.
+4. **User A** opens the returned URL. The link's labels are shown as the draft for that sample. They hit Save & Next to commit.
 
 **Key rules:**
 - URL state takes precedence over IDB state for the current sample's draft (flags + field values).
 - IDB is the authoritative store for committed records (post Save & Next).
-- Schema mismatch (deep equality check on `flagLabels` + `fields`) blocks saving but not viewing.
-- A URL-embedded schema is never automatically persisted to IDB — the user must explicitly upload/import a campaign.
+- A link's definition is never mixed with a stored campaign, nor stored itself.
+
+### Campaigns on GitHub
+
+Opening one, from a link or in the toolbar, always loads it from GitHub. If that fails, a warning stays at the top until a load succeeds or the campaign is closed. It names the reason and the age of the local copy shown instead, and offers to retry or connect a token. Without a local copy only the link's contents are shown, read-only.
+
+Loading keeps what was changed here since the last sync, and takes everything else from the file:
+- **Labels**: a local record that still equals the one in the last loaded file was not edited, so the file's wins.
+- **Definition** (form, flags, dates): kept if it differs from the one last seen on GitHub. The GitHub panel points this out, since pushing replaces GitHub's.
 
 ---
 
@@ -88,14 +94,13 @@ sampleMeta:    { [key: string]: unknown }     ← current draft form values for 
 ### Campaign Store
 
 ```
-schema:          CampaignParams | null    ← active schema (from IDB or ephemerally from URL)
+schema:          CampaignParams | null    ← active schema (from GitHub, IDB or a link)
 features:        CampaignFeature[]        ← all sample points (from IDB)
 sampleRecords:   Record<string, SampleRecord>  ← committed records (from IDB)
-schemaMismatch:  boolean                  ← URL schema ≠ IDB schema for same campaign name
-isEphemeral:     boolean                  ← schema loaded from URL without IDB backing
+readOnly:        boolean                  ← definition only comes from a link; nothing can be saved
 ```
 
-`schemaMismatch` and `isEphemeral` are checked by CampaignMapPanel to gate Save & Next.
+`readOnly` is checked by the labelling store to gate Save & Next.
 
 ### Initialisation Order (main.ts)
 
@@ -103,11 +108,11 @@ isEphemeral:     boolean                  ← schema loaded from URL without IDB
 1. Install Pinia
 2. Resume a CDSE login session (proxy cookie), else load persisted auth credentials → fetch token
 3. Parse URL
-4. If schema.campaign present:
-   a. Try loadFromIdb(name, urlSchema)
-      → if found: compare schemas → set schemaMismatch
-      → URL schema takes precedence for display
-   b. If not found: loadEphemeral(urlSchema) → isEphemeral = true
+4. If gh present: githubStore.openLink()
+   → loads the file; on failure the local copy, or only the link's contents, plus a warning
+   Else if schema.campaign present: campaignStore.openFromLink()
+   → the stored campaign if its definition is the same, else the link's, read-only
+   → a stored campaign that has a GitHub source is then brought up to date
 5. app.mount()
 6. App.vue setup: restore coordinate, dates, flags, meta from URL
 7. App.vue watchEffect: sync all state → URL on every change
@@ -230,8 +235,7 @@ Leaflet map showing historical very-high-resolution Esri World Imagery tiles. De
 Leaflet map showing all sample points of the active labelling campaign as markers. Clicking a marker sets `coordinate` to that point. Markers are coloured by labelling status (unlabelled / complete).
 
 The **Save & Next** button saves the current draft (`flags` + `sampleMeta`) to IDB and navigates to the next unlabelled sample. Save & Next is blocked when:
-- `isEphemeral` is true (no IDB campaign to save into)
-- `schemaMismatch` is true (URL schema differs from IDB schema)
+- `readOnly` is true (the campaign only comes from a link)
 - Required fields are missing
 
 ---
@@ -325,15 +329,16 @@ A new campaign can be started from a plain GeoJSON containing only point geometr
 
 ### IDB Storage
 
-Campaign data is stored in IndexedDB across three object stores:
+Campaign data is stored in IndexedDB across four object stores:
 
 | Store | Key | Value |
 |-------|-----|-------|
 | `campaign-schemas` | campaign name | `CampaignParams` |
 | `campaign-features` | campaign name | `CampaignFeature[]` |
 | `campaign-records` | campaign name | `Record<sample_id, SampleRecord>` |
+| `campaign-sources` | campaign name | `StoredSource`: GitHub file, when it was last synced, and its definition then |
 
-Schema and features are written once on upload. Records are written on every Save & Next. Records are never stored in the URL — only the current draft for the selected sample is URL-encoded.
+Schema and features are written when a campaign is loaded. For one on GitHub, the features are those of the last synced file, which is how local edits are told apart. Records are written on every Save & Next. Records are never stored in the URL — only the current draft for the selected sample is URL-encoded.
 
 ---
 

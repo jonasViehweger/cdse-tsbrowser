@@ -2,32 +2,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { createPinia, setActivePinia, disposePinia, type Pinia } from 'pinia'
 import type { CampaignFeature, CampaignParams, SampleRecord } from '../types/campaign'
+import { idb, clearIdb } from '../test/fakeCampaignIdb'
 import { useAppStore } from './app'
 import { useCampaignStore } from './campaign'
 import { useLabellingStore } from './labelling'
 import { useGithubStore } from './github'
 import { fetchCampaignFile } from '../services/githubApi'
 
-/** Stands in for IndexedDB; values are copied in and out, as structured clone does. */
-const idb = vi.hoisted(() => {
-  const stores: Record<string, Map<string, string>> = { schemas: new Map(), features: new Map(), records: new Map() }
-  return {
-    stores,
-    save: (store: string) => async (name: string, value: unknown) => { stores[store].set(name, JSON.stringify(value)) },
-    load: (store: string) => async (name: string) => JSON.parse(stores[store].get(name) ?? 'null'),
-  }
-})
-
-vi.mock('../utils/campaignIdb', () => ({
-  saveCampaignSchema: idb.save('schemas'),
-  loadCampaignSchema: idb.load('schemas'),
-  saveCampaignFeatures: idb.save('features'),
-  loadCampaignFeatures: idb.load('features'),
-  saveCampaignRecords: idb.save('records'),
-  loadCampaignRecords: idb.load('records'),
-  saveCampaignSource: async () => {},
-  loadCampaignSource: async () => null,
-}))
+vi.mock('../utils/campaignIdb', () => import('../test/fakeCampaignIdb'))
 vi.mock('../services/githubApi', async importOriginal => ({
   ...await importOriginal<typeof import('../services/githubApi')>(),
   fetchCampaignFile: vi.fn(),
@@ -56,17 +38,17 @@ function schema(name: string): CampaignParams {
 }
 
 function storeCampaign(name: string, samples: [Id, Point][] | null, records: Record<string, SampleRecord> = {}) {
-  idb.stores.schemas.set(name, JSON.stringify(schema(name)))
-  if (samples) idb.stores.features.set(name, JSON.stringify(samples.map(([id, at]) => feature(id, at))))
-  idb.stores.records.set(name, JSON.stringify(records))
+  idb.schemas.set(name, JSON.stringify(schema(name)))
+  if (samples) idb.features.set(name, JSON.stringify(samples.map(([id, at]) => feature(id, at))))
+  idb.records.set(name, JSON.stringify(records))
 }
 
-const storedRecords = (name: string) => JSON.parse(idb.stores.records.get(name) ?? '{}')
+const storedRecords = (name: string) => JSON.parse(idb.records.get(name) ?? '{}')
 
 let pinia: Pinia
 
 beforeEach(() => {
-  Object.values(idb.stores).forEach(s => s.clear())
+  clearIdb()
   const items = new Map<string, string>()
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => items.get(k) ?? null,
@@ -189,18 +171,18 @@ describe('a sample id from the URL', () => {
   it('identifies the sample when the campaign is not stored locally', () => {
     useAppStore().setUrlSampleId('1')
     const campaign = useCampaignStore()
-    campaign.loadEphemeral(schema('A'))
+    campaign.loadShared(schema('A'))
     expect(campaign.currentSampleId).toBe('1')
   })
 
   it('cannot be saved to when the campaign is not stored locally', () => {
     useAppStore().setUrlSampleId('1')
-    useCampaignStore().loadEphemeral(schema('A'))
+    useCampaignStore().loadShared(schema('A'))
     const labelling = useLabellingStore()
     useAppStore().setMetaField('confidence', 'High')
     labelling.saveAndNext()
     expect(labelling.saveError).toMatch(/cannot save/)
-    expect(idb.stores.records.has('A')).toBe(false)
+    expect(idb.records.has('A')).toBe(false)
   })
 })
 
@@ -267,11 +249,11 @@ describe('keeping the draft when leaving a campaign', () => {
     expect(storedRecords('A')).toEqual({ '1': { confidence: 'High' } })
   })
 
-  it('refuses to save edits despite a schema mismatch, and says so', async () => {
+  it('refuses to save edits in a read-only campaign, and says so', async () => {
     storeCampaign('A', [['1', P1]])
     const { app, campaign, labelling } = await open('A', P1)
     expect(labelling.saveDraft()).toBe(true)
-    campaign.schemaMismatch = true
+    campaign.readOnly = true
     expect(labelling.saveDraft()).toBe(true) // nothing to lose
     app.setMetaField('confidence', 'High')
     expect(labelling.saveDraft()).toBe(false)
@@ -281,7 +263,7 @@ describe('keeping the draft when leaving a campaign', () => {
   it("does not count a shared link's labels as the viewer's own edits", () => {
     useAppStore().setUrlSampleId('1')
     useAppStore().setSampleMeta({ confidence: 'High' })
-    useCampaignStore().loadEphemeral(schema('A'))
+    useCampaignStore().loadShared(schema('A'))
     const labelling = useLabellingStore()
     expect(labelling.saveDraft()).toBe(true)
     useAppStore().setMetaField('confidence', 'Low')

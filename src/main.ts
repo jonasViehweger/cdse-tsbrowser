@@ -66,32 +66,24 @@ async function init() {
 
   githubStore.init()
 
-  let loadedFromGithub = false
+  // Links to a campaign on GitHub only point to it; others (and older ones)
+  // carry its definition.
+  const linkSchema = parsed.schema?.campaign ? {
+    name:       parsed.schema.campaign,
+    flagLabels: parsed.schema.flagLabels,
+    fields:     parsed.schema.fields,
+  } : undefined
+
   if (parsed.github) {
-    // Local labels win over the file's, so a session that never got pushed
-    // isn't silently thrown away by opening the link again.
-    loadedFromGithub = await githubStore.pull(parsed.github).then(() => true).catch(() => false)
+    await githubStore.openLink(parsed.github, linkSchema)
     // A campaign opened straight from a link has no coordinate yet.
-    if (loadedFromGithub && parsed.lon == null && parsed.lat == null && campaignStore.features.length > 0) {
+    if (parsed.lon == null && parsed.lat == null && campaignStore.features.length > 0) {
       const [lon, lat] = campaignStore.features[0].geometry.coordinates
       useAppStore().setCoordinate(lon, lat)
     }
-  }
-
-  if (!loadedFromGithub && parsed.schema?.campaign) {
-    const urlSchema = {
-      name:       parsed.schema.campaign,
-      flagLabels: parsed.schema.flagLabels,
-      fields:     parsed.schema.fields,
-    }
-    const found = await campaignStore.loadFromIdb(parsed.schema.campaign, urlSchema).catch(() => false)
-    if (found) {
-      // Reconnect the campaign to its GitHub file, if it has one.
-      await githubStore.restoreSource(parsed.schema.campaign)
-    } else {
-      // Campaign not in IDB — load ephemerally from URL schema
-      campaignStore.loadEphemeral(urlSchema)
-    }
+  } else if (linkSchema) {
+    await campaignStore.openFromLink(linkSchema)
+    await githubStore.checkForUpdates()
   }
 
   app.mount('#app')

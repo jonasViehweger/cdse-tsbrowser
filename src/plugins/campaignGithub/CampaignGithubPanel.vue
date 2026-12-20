@@ -108,10 +108,16 @@
       <template v-if="githubStore.hasSource">
         <div class="sync-status">
           <span :class="githubStore.isDirty ? 'dot-dirty' : 'dot-clean'"></span>
-          <span v-if="githubStore.isDirty">Unpushed local changes</span>
+          <span v-if="githubStore.loadFailure">Not up to date with GitHub — loading failed</span>
+          <span v-else-if="githubStore.isDirty">Unpushed local changes</span>
           <span v-else>In sync{{ syncedAgo ? ` — pulled ${syncedAgo}` : '' }}</span>
           <a :href="webUrl" target="_blank" rel="noopener" class="link-out">view on GitHub ↗</a>
         </div>
+
+        <p v-if="githubStore.hasDefinitionChanges" class="hint">
+          Your form, flags or dates differ from the ones on GitHub. Pushing replaces those;
+          links you share show GitHub's until then.
+        </p>
 
         <div v-if="githubStore.canPush" class="field-row">
           <input
@@ -307,13 +313,13 @@ async function doLoadSelected() {
   if (!repo.value || !selectedPath.value) return
   successText.value = ''
   try {
-    await githubStore.pull({
+    const loaded = await githubStore.pull({
       owner: repo.value.owner,
       repo: repo.value.repo,
       ref: selectedBranch.value,
       path: selectedPath.value,
     })
-    afterPull()
+    if (loaded) afterPull()
   } catch { /* githubStore.error carries the message */ }
 }
 
@@ -325,17 +331,17 @@ async function doLoad() {
     return
   }
   try {
-    await githubStore.pull(src)
-    afterPull()
+    const loaded = await githubStore.pull(src)
+    if (loaded) afterPull()
   } catch { /* githubStore.error carries the message */ }
 }
 
 async function doPull() {
   successText.value = ''
   try {
-    await githubStore.refresh({ prefer: overwriteLocal.value ? 'remote' : 'local' })
+    const loaded = await githubStore.refresh({ prefer: overwriteLocal.value ? 'remote' : 'local' })
     overwriteLocal.value = false
-    afterPull()
+    if (loaded) afterPull()
   } catch { /* githubStore.error carries the message */ }
 }
 

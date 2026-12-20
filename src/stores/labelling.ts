@@ -1,10 +1,9 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import type { SampleRecord } from '../types/campaign'
-import { deepEqual } from '../utils/url'
 import { usePrefetchTimeSeries } from '../composables/useTimeSeries'
 import { useAppStore } from './app'
-import { useCampaignStore } from './campaign'
+import { useCampaignStore, sameRecord } from './campaign'
 
 const NAV_KEY = 'campaign-nav'
 const DEFAULT_PREFETCH = 2
@@ -203,13 +202,8 @@ export const useLabellingStore = defineStore('labelling', () => {
   /** What the draft held when it was loaded or last saved. */
   let baseline: SampleRecord = {}
 
-  /** A field left empty is the same as one never filled in. */
-  function withoutEmpty(record: SampleRecord): SampleRecord {
-    return Object.fromEntries(Object.entries(record).filter(([, v]) => v != null && v !== ''))
-  }
-
   function isDraftEdited(): boolean {
-    return !deepEqual(withoutEmpty(draftRecord()), withoutEmpty(baseline))
+    return !sameRecord(draftRecord(), baseline)
   }
 
   /** Replace the draft with the open sample's record (or session pre-fills). */
@@ -229,7 +223,7 @@ export const useLabellingStore = defineStore('labelling', () => {
   function saveDraft(): boolean {
     const id = campaignStore.currentSampleId
     if (id == null || !campaignStore.isActive || !isDraftEdited()) return true
-    if (campaignStore.isEphemeral || campaignStore.schemaMismatch) return false
+    if (campaignStore.readOnly) return false
     saveRecord(id)
     return true
   }
@@ -244,12 +238,8 @@ export const useLabellingStore = defineStore('labelling', () => {
     // Ids can be numbers, and 0 is a valid one.
     if (id == null) return
 
-    if (campaignStore.isEphemeral) {
-      saveError.value = 'Campaign not in local library — cannot save'
-      return
-    }
-    if (campaignStore.schemaMismatch) {
-      saveError.value = 'Schema mismatch with local campaign — cannot save'
+    if (campaignStore.readOnly) {
+      saveError.value = 'Read-only: this link differs from the campaigns stored here — cannot save'
       return
     }
 
@@ -272,15 +262,24 @@ export const useLabellingStore = defineStore('labelling', () => {
   // too, since two campaigns can use the same sample ids, and so is replacing
   // all records at once, which is what pulling or uploading the open campaign does.
   let starting = true
+
+  /**
+   * Treat the next campaign load like startup: labels that came with the link
+   * stay in the form instead of being replaced by the sample's record.
+   */
+  function keepDraftOnLoad(keep: boolean) {
+    starting = keep
+  }
+
   watch([
     () => campaignStore.currentSampleId,
     () => campaignStore.schema?.name,
-    () => campaignStore.isEphemeral,
+    () => campaignStore.readOnly,
     () => campaignStore.sampleRecords,
-  ], ([id, name, ephemeral], [prevId, prevName, prevEphemeral]) => {
+  ], ([id, name, readOnly], [prevId, prevName, prevReadOnly]) => {
     const atStartup = starting
     starting = false
-    if (!atStartup && id === prevId && name === prevName && ephemeral === prevEphemeral) {
+    if (!atStartup && id === prevId && name === prevName && readOnly === prevReadOnly) {
       // Same sample, new records: show them unless that would lose edits.
       if (!isDraftEdited()) reloadDraft()
       return
@@ -302,7 +301,7 @@ export const useLabellingStore = defineStore('labelling', () => {
         (Object.keys(appStore.sampleMeta).length > 0 || Object.keys(appStore.flags).length > 0)) {
       // Anything beyond the saved record is an unsaved edit — except in someone
       // else's shared campaign, where the labels in the link are all there is.
-      baseline = ephemeral ? draftRecord() : campaignStore.buildInitialRecord(id)
+      baseline = readOnly ? draftRecord() : campaignStore.buildInitialRecord(id)
       return
     }
     reloadDraft()
@@ -317,6 +316,7 @@ export const useLabellingStore = defineStore('labelling', () => {
     parseQueue,
     goToFirstOpen,
     reloadDraft,
+    keepDraftOnLoad,
     saveDraft,
     saveAndNext,
   }
