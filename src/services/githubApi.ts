@@ -138,7 +138,7 @@ async function toError(res: Response, where: string, authed: boolean): Promise<G
   } catch { /* non-JSON error body */ }
 
   if (res.status === 401) {
-    return new GithubError('GitHub rejected the token — it may be expired or mistyped.', 'auth', 401)
+    return new GithubError('GitHub rejected the login or token — it may have expired, or the token is mistyped.', 'auth', 401)
   }
   if (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0') {
     const reset = Number(res.headers.get('x-ratelimit-reset'))
@@ -146,7 +146,7 @@ async function toError(res: Response, where: string, authed: boolean): Promise<G
     return new GithubError(
       authed
         ? `GitHub rate limit reached${mins ? `; retry in ~${mins} min` : ''}.`
-        : `GitHub rate limit reached for unauthenticated requests${mins ? `; retry in ~${mins} min` : ''}. Adding a token raises the limit substantially.`,
+        : `GitHub rate limit reached for unauthenticated requests${mins ? `; retry in ~${mins} min` : ''}. Logging in to GitHub raises the limit substantially.`,
       'ratelimit',
       403,
     )
@@ -159,7 +159,7 @@ async function toError(res: Response, where: string, authed: boolean): Promise<G
 
   if (res.status === 403) {
     return new GithubError(
-      (detail || 'GitHub denied the request — the token may lack Contents write access to this repository.') + permissionHint,
+      (detail || 'GitHub denied the request — you, or your token, may lack write access to this repository.') + permissionHint,
       'auth',
       403,
     )
@@ -171,8 +171,8 @@ async function toError(res: Response, where: string, authed: boolean): Promise<G
     return new GithubError(
       withDetail(
         authed
-          ? `Not found: ${where}. Check the path and branch, and that the token has Contents: read and write on this repository.${permissionHint}`
-          : `Not found: ${where}. If the repository is private, connect a token first.`,
+          ? `Not found: ${where}. Check the path and branch, and that you can write to this repository: when logged in with GitHub, the app has to be installed on it; a token needs Contents: read and write.${permissionHint}`
+          : `Not found: ${where}. If the repository is private, log in to GitHub first.`,
         detail,
       ),
       'notfound',
@@ -543,4 +543,54 @@ export async function listCampaignFiles(
     .sort((a, b) => a.localeCompare(b))
 
   return { paths, truncated: !!body.truncated }
+}
+
+// ── Repositories the GitHub App can reach ───────────────────────────────────
+//
+// With the app's user token, what a user can open is their own access narrowed
+// to the repositories the app is installed on. These two endpoints list exactly
+// that, grouped by installation (one per account or organization).
+
+export interface AccessibleRepo extends RepoRef {
+  private: boolean
+  /** Whether the user can push there; undefined when GitHub didn't say. */
+  canPush?: boolean
+}
+
+/** Pages read per listing, at 100 entries each. Beyond that, typing owner/repo still works. */
+const MAX_PAGES = 10
+
+async function paged<T>(url: string, token: string, key: string): Promise<T[]> {
+  const out: T[] = []
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const res = await request(`${url}${url.includes('?') ? '&' : '?'}per_page=100&page=${page}`, { headers: headers(token) })
+    if (!res.ok) throw await toError(res, 'your repositories', true)
+    const body = await res.json() as Record<string, unknown> & { total_count?: number }
+    const items = (body[key] ?? []) as T[]
+    out.push(...items)
+    if (items.length < 100 || (body.total_count !== undefined && out.length >= body.total_count)) break
+  }
+  return out
+}
+
+/**
+ * Every repository the app's user token can reach. Only works with a GitHub App
+ * user token: personal access tokens have no installations.
+ */
+export async function listAccessibleRepos(token: string): Promise<AccessibleRepo[]> {
+  const installations = await paged<{ id: number }>(`${API_BASE}/user/installations`, token, 'installations')
+  const perInstallation = await Promise.all(installations.map(i =>
+    paged<{ name: string; owner: { login: string }; private: boolean; permissions?: { push?: boolean } }>(
+      `${API_BASE}/user/installations/${i.id}/repositories`, token, 'repositories',
+    ),
+  ))
+  const seen = new Set<string>()
+  const repos: AccessibleRepo[] = []
+  for (const r of perInstallation.flat()) {
+    const key = `${r.owner.login}/${r.name}`.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    repos.push({ owner: r.owner.login, repo: r.name, private: r.private, canPush: r.permissions?.push })
+  }
+  return repos.sort((a, b) => a.owner.localeCompare(b.owner) || a.repo.localeCompare(b.repo))
 }

@@ -1,0 +1,19 @@
+{
+  "name": "Forest disturbance (DISFOR)",
+  "description": "Flags for disturbance agents and recovery in forests.",
+  "flagLabels": {
+    "100": "Healthy Vegetation",
+    "110": "Undisturbed Forest",
+    "120": "Revegetation",
+    "220": "Salvage",
+    "221": "After Biotic Disturbance",
+    "222": "After Abiotic Disturbance",
+    "240": "Abiotic",
+    "243": "Wind"
+  },
+  "fields": [
+    { "key": "sample_id", "label": "Sample ID", "type": "display", "required": true, "session_persistent": false },
+    { "key": "confidence", "label": "Confidence", "type": "select", "options": ["high", "medium", "low"], "required": true, "session_persistent": false },
+    { "key": "comment", "label": "Comment", "type": "text", "required": false, "session_persistent": false }
+  ]
+}

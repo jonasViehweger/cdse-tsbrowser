@@ -1,0 +1,7 @@
+# Copy to .dev.vars (git-ignored) for `npm run dev`. Values here override wrangler.jsonc's vars.
+
+# GitHub App used for "Log in with GitHub" in local dev. Its callback URL must be
+# http://localhost:5173/gh-auth/callback
+GITHUB_CLIENT_ID=Iv23...
+GITHUB_APP_SLUG=your-app-slug
+GITHUB_CLIENT_SECRET=...

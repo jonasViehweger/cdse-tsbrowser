@@ -3,11 +3,21 @@ import { ref, computed, watch } from 'vue'
 import type { SampleRecord } from '../types/campaign'
 import { usePrefetchTimeSeries } from '../composables/useTimeSeries'
 import { useAppStore } from './app'
+import { saveCampaignMeta } from '../utils/campaignIdb'
 import { useCampaignStore, sameRecord } from './campaign'
 
 const NAV_KEY = 'campaign-nav'
 const DEFAULT_PREFETCH = 2
 const MAX_PREFETCH = 20
+
+/** Move or drop the navigation settings of a campaign that was renamed or removed. */
+export function moveNavSettings(from: string, to?: string) {
+  try {
+    const raw = localStorage.getItem(`${NAV_KEY}:${from}`)
+    if (raw && to) localStorage.setItem(`${NAV_KEY}:${to}`, raw)
+    localStorage.removeItem(`${NAV_KEY}:${from}`)
+  } catch { /* storage unavailable */ }
+}
 
 export interface NavSettings {
   /** Field whose emptiness marks a sample as still to do. '' = any required field. */
@@ -178,6 +188,37 @@ export const useLabellingStore = defineStore('labelling', () => {
     appStore.setCoordinate(lon, lat)
   }
 
+  /**
+   * Continue where the campaign was left: at `lastId` if that one is still to
+   * do, otherwise with the queue, otherwise at the first sample that is.
+   */
+  function resume(lastId?: string) {
+    // The watcher that loads these may not have run yet for a campaign just opened.
+    loadNav()
+    if (lastId != null && needsLabelling(lastId) && goTo(lastId)) return
+    const next = queue.value[0] ?? byRule(null, 1)[0]
+    if (next != null && goTo(next)) return
+    if (lastId != null && goTo(lastId)) return
+    const [first] = campaignStore.featureById.keys()
+    if (first != null) goTo(first)
+  }
+
+  // Remember where this campaign was left, for the list of recent ones.
+  watch([
+    () => campaignStore.schema?.name,
+    () => campaignStore.readOnly,
+    () => campaignStore.currentSampleId,
+    () => campaignStore.revision,
+  ], ([name, readOnly, id]) => {
+    if (!name || readOnly) return
+    saveCampaignMeta(name, {
+      openedAt: Date.now(),
+      sampleId: id == null ? undefined : String(id),
+      total: campaignStore.features.length,
+      done: campaignStore.completedCount,
+    }).catch(() => {})
+  }, { immediate: true })
+
   // The samples after the current one, loaded ahead so "Save & Next" lands on a
   // ready chart.
   const prefetchTargets = computed(() =>
@@ -315,6 +356,8 @@ export const useLabellingStore = defineStore('labelling', () => {
     setNavSettings,
     parseQueue,
     goToFirstOpen,
+    resume,
+    goTo,
     reloadDraft,
     keepDraftOnLoad,
     saveDraft,

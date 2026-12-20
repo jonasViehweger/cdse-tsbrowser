@@ -6,7 +6,6 @@ const today = new Date().toISOString().slice(0, 10)
 const fiveYearsAgo = new Date(Date.now() - 5 * 365.25 * 24 * 3600 * 1000).toISOString().slice(0, 10)
 
 export const useAppStore = defineStore('app', () => {
-  const CYCLE: Array<'system' | 'dark' | 'light'> = ['system', 'dark', 'light']
   const stored = localStorage.getItem('theme') as 'system' | 'dark' | 'light' | null
   const theme = ref<'system' | 'dark' | 'light'>(stored ?? 'system')
 
@@ -18,9 +17,9 @@ export const useAppStore = defineStore('app', () => {
     theme.value === 'system' ? (systemPrefersDark.value ? 'dark' : 'light') : theme.value
   )
 
-  function toggleTheme() {
-    theme.value = CYCLE[(CYCLE.indexOf(theme.value) + 1) % CYCLE.length]
-    localStorage.setItem('theme', theme.value)
+  function setTheme(next: 'system' | 'dark' | 'light') {
+    theme.value = next
+    localStorage.setItem('theme', next)
   }
 
   const coordinate = ref<[number, number]>([11.1464, 48.9207])
@@ -109,6 +108,6 @@ export const useAppStore = defineStore('app', () => {
     requestFlagDropdownFocus,
     theme,
     effectiveTheme,
-    toggleTheme,
+    setTheme,
   }
 })

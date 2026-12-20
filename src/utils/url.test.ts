@@ -99,6 +99,24 @@ describe('github source round-trip', () => {
 
 // ── deepEqual ─────────────────────────────────────────────────────────────────
 
+describe('campaign url round-trip', () => {
+  it('keeps the address, query and all', () => {
+    const at = 'https://example.org/files/campaign.geojson?dl=1&v=2'
+    expect(parseUrl(serialiseUrl({ ...BASE, url: at })).url).toBe(at)
+  })
+
+  it('gives way to a GitHub source', () => {
+    const url = serialiseUrl({ ...BASE, github: { owner: 'a', repo: 'b', path: 'c.geojson' }, url: 'https://x.org/c.geojson' })
+    expect(url).not.toContain('url=')
+    expect(parseUrl('?gh=a/b:c.geojson&url=https://x.org/c.geojson').url).toBeUndefined()
+  })
+
+  it('ignores anything but web addresses', () => {
+    expect(parseUrl('?url=javascript:alert(1)').url).toBeUndefined()
+    expect(parseUrl('?url=file:///etc/passwd').url).toBeUndefined()
+  })
+})
+
 describe('deepEqual', () => {
   it('returns true for identical primitives', () => {
     expect(deepEqual(1, 1)).toBe(true)

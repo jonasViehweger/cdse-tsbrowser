@@ -10,60 +10,60 @@
         </div>
       </div>
 
-      <!-- Credentials -->
-      <section class="card">
+      <!-- Credentials: a card only while there is something to do -->
+      <div v-if="authStore.isAuthenticated" class="connected">
+        <span>● {{ authStore.cdseUser ? `Logged in as ${authStore.cdseUser}` : 'Connected to CDSE' }}</span>
+        <button class="link" @click="disconnect">Log out</button>
+      </div>
+      <section v-else class="card">
         <div class="card-header">
-          <span class="card-title">Credentials</span>
-          <span v-if="authStore.isAuthenticated" class="badge badge-ok">Connected</span>
-          <span v-else class="badge badge-off">Not connected</span>
+          <h2 class="card-title">Credentials</h2>
+          <span class="badge badge-off">Not connected</span>
         </div>
-
-        <CdseLogin v-if="!authStore.isAuthenticated" />
-        <template v-else>
-          <p v-if="authStore.cdseUser" class="hint connected-hint">Logged in as <strong>{{ authStore.cdseUser }}</strong>.</p>
-          <p class="hint connected-hint">Satellite imagery will load automatically once you open a location.</p>
-          <button class="btn btn-ghost btn-full" @click="disconnect">Log out</button>
-        </template>
+        <CdseLogin />
       </section>
 
-      <!-- Date range -->
       <section class="card">
-        <div class="card-title">Date range</div>
-        <div class="date-row">
-          <div class="field">
-            <label>Start</label>
-            <input v-model="startDate" type="date" />
-          </div>
-          <div class="field">
-            <label>End</label>
-            <input v-model="endDate" type="date" />
-          </div>
+        <h2 class="card-title">Campaigns</h2>
+        <!-- Above the list, so they stay put when it arrives. -->
+        <div class="button-row">
+          <button class="btn btn-ghost" @click="ui.openDialog('new')">New…</button>
+          <button class="btn btn-ghost" @click="ui.openDialog('open')">Open…</button>
         </div>
+        <CampaignList v-if="campaigns.length" :campaigns="shownCampaigns" :disabled="opening" @open="openCampaign" />
+        <p v-else class="hint">Label many points with the same form and flags. Campaigns you work on show up here.</p>
+        <button v-if="campaigns.length > shownCampaigns.length" class="link" @click="showAll = true">Show all {{ campaigns.length }}</button>
+        <p v-if="campaignError" class="coord-error" role="alert">{{ campaignError }}</p>
       </section>
 
       <!-- Coordinate: type it, or click the map -->
-      <section class="card coord-card">
-        <div class="card-title">Location</div>
-        <div class="coord-row">
-          <input
-            v-model="coordInput"
-            type="text"
-            class="coord-input"
-            :class="{ 'input-error': coordError }"
-            placeholder="lat, lon  e.g. 47.3456, 15.0439"
-            inputmode="decimal"
-            @keydown.enter="applyCoord"
-            @input="coordError = ''"
-          />
-          <button class="btn btn-ghost btn-go" :disabled="!coordInput.trim()" @click="applyCoord">Go</button>
-        </div>
+      <section class="card">
+        <h2 class="card-title">Explore a point</h2>
+        <input
+          v-model="coordInput"
+          type="text"
+          class="coord-input"
+          :class="{ 'input-error': coordError }"
+          placeholder="lat, lon  e.g. 47.3456, 15.0439"
+          aria-label="Coordinate"
+          inputmode="decimal"
+          @keydown.enter="applyCoord"
+          @input="coordError = ''"
+        />
         <p v-if="coordError" class="coord-error">{{ coordError }}</p>
         <p v-else-if="!picked" class="hint">Click on the map, or type a coordinate above.</p>
+        <div class="date-row">
+          <div class="field">
+            <label for="home-start">Start</label>
+            <input id="home-start" v-model="startDate" type="date" />
+          </div>
+          <div class="field">
+            <label for="home-end">End</label>
+            <input id="home-end" v-model="endDate" type="date" />
+          </div>
+        </div>
+        <button class="btn btn-accent btn-full" :disabled="!coordInput.trim()" @click="open">Open time series →</button>
       </section>
-
-      <button class="btn btn-accent btn-full btn-open" :disabled="!picked" @click="open">
-        Open in Browser →
-      </button>
     </aside>
 
     <!-- Map -->
@@ -72,19 +72,47 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import * as L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'
 import { disconnect } from '../services/auth'
 import CdseLogin from '../components/CdseLogin.vue'
-import { serialiseUrl } from '../utils/url'
+import CampaignList from '../components/campaign/CampaignList.vue'
+import { useUiStore } from '../stores/ui'
+import { useCampaignActions } from '../composables/useCampaignActions'
+import { listCampaigns, type CampaignSummary } from '../utils/recentCampaigns'
+import { errorMessage } from '../utils/error'
 import { BASEMAP_URL } from '../utils/basemap'
 import { parseLatLon, formatLatLon } from '../utils/coordinate'
 
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const ui = useUiStore()
+const actions = useCampaignActions()
+
+// ── Campaigns ───────────────────────────────────────────────────────────────
+const MAX_SHOWN = 3
+const campaigns = ref<CampaignSummary[]>([])
+const showAll = ref(false)
+const opening = ref(false)
+const campaignError = ref('')
+const shownCampaigns = computed(() => showAll.value ? campaigns.value : campaigns.value.slice(0, MAX_SHOWN))
+
+onMounted(async () => { campaigns.value = await listCampaigns().catch(() => []) })
+
+async function openCampaign(name: string) {
+  campaignError.value = ''
+  opening.value = true
+  try {
+    await actions.openStored(name)
+  } catch (e) {
+    campaignError.value = errorMessage(e)
+  } finally {
+    opening.value = false
+  }
+}
 
 // ── Date range ──────────────────────────────────────────────────────────────
 const startDate = ref(appStore.startDate)
@@ -153,17 +181,14 @@ onUnmounted(() => { map?.remove(); map = null })
 
 // ── Navigate ─────────────────────────────────────────────────────────────────
 function open() {
-  if (!picked.value) return
-
-  // Text edited after the pin was placed — honour what is in the box.
-  if (coordInput.value.trim() !== formatLatLon(picked.value[0], picked.value[1])) {
-    applyCoord()
-    if (coordError.value) return
-  }
+  // Typed or edited without confirming it: honour what is in the box.
+  if (!picked.value || coordInput.value.trim() !== formatLatLon(...picked.value)) applyCoord()
+  if (!picked.value || coordError.value) return
 
   const [lon, lat] = picked.value
-  const qs = serialiseUrl({ lon, lat, start: startDate.value, end: endDate.value, selected: null })
-  window.location.href = qs
+  appStore.setCoordinate(lon, lat)
+  if (startDate.value && endDate.value) appStore.setDateRange(startDate.value, endDate.value)
+  ui.leaveHome()
 }
 </script>
 
@@ -252,7 +277,6 @@ function open() {
   font-weight: 600;
 }
 
-.badge-ok  { background: var(--bg-success); color: var(--green); }
 .badge-off { background: var(--bg-error);   color: var(--red);   }
 
 .hint {
@@ -262,7 +286,28 @@ function open() {
   margin: 0;
 }
 
-.connected-hint { color: var(--text-sub); }
+.connected {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--green);
+  font-size: 0.82rem;
+}
+
+.link {
+  background: none;
+  border: none;
+  color: var(--text-sub);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  text-decoration: underline;
+}
+
+.button-row { display: flex; gap: 8px; }
+.button-row .btn { flex: 1; }
 
 /* ── Fields ── */
 .field {
@@ -293,37 +338,23 @@ function open() {
 .field input:focus,
 .coord-input:focus { border-color: var(--accent); }
 
+.field input { padding: 7px 6px; font-size: 0.82rem; }
+
 [data-theme="light"] .field input,
 [data-theme="light"] .coord-input { color-scheme: light; }
 
 .date-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-/* ── Coord card ── */
-.coord-card { min-height: 60px; }
-
-.coord-row {
-  display: flex;
-  gap: 6px;
-  align-items: center;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .coord-input {
-  flex: 1;
-  min-width: 0;
   font-family: monospace;
   color: var(--accent);
 }
 
 .coord-input.input-error { border-color: var(--red); }
-
-.btn-go {
-  flex-shrink: 0;
-  padding: 9px 14px;
-}
 
 .coord-error {
   margin: 6px 0 0;
@@ -359,8 +390,6 @@ function open() {
 .btn-ghost:hover { background: var(--bg-hover); }
 
 .btn-full { width: 100%; }
-
-.btn-open { margin-top: auto; }
 
 /* ── Map ── */
 .map {

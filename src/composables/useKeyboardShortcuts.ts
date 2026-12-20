@@ -1,6 +1,7 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useAppStore } from '../stores/app'
 import { useLabellingStore } from '../stores/labelling'
+import { useUiStore } from '../stores/ui'
 import { observedDates } from './useTimeSeries'
 
 /** Returns true when keyboard focus is inside a text-entry element.
@@ -21,6 +22,8 @@ function closestDate(dates: string[], target: string): string {
 
 export function useKeyboardShortcuts(onToggleHelp: () => void) {
   const appStore = useAppStore()
+
+  const ui = useUiStore()
 
   function navigate(delta: 1 | -1) {
     const dates = observedDates.value
@@ -47,7 +50,7 @@ export function useKeyboardShortcuts(onToggleHelp: () => void) {
   }
 
   function onKeyDown(e: KeyboardEvent) {
-    if (isFocusInInput()) return
+    if (isFocusInInput() || ui.dialog || ui.showHome) return
 
     switch (e.key) {
       case '?':

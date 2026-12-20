@@ -2,7 +2,12 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { CampaignParams, CampaignField, CampaignFeature, CampaignGeoJSON, SampleRecord } from '../types/campaign'
 import type { Flags } from '../types/state'
-import { saveCampaignFeatures, loadCampaignFeatures, saveCampaignRecords, loadCampaignRecords, saveCampaignSchema, loadCampaignSchema } from '../utils/campaignIdb'
+import {
+  saveCampaignFeatures, loadCampaignFeatures, saveAddedFeatures, loadAddedFeatures,
+  saveCampaignRecords, loadCampaignRecords, saveCampaignSchema, loadCampaignSchema,
+  listCampaignNames, renameStoredCampaign, deleteStoredCampaign,
+} from '../utils/campaignIdb'
+import { isComplete, rebaseAdded, renameRecords } from '../utils/samples'
 import { deepEqual } from '../utils/url'
 import { sameCoordinate } from '../utils/coordinate'
 import { useAppStore } from './app'
@@ -77,6 +82,12 @@ export const useCampaignStore = defineStore('campaign', () => {
   /** All sample points for the active campaign. */
   const features = ref<CampaignFeature[]>([])
 
+  /**
+   * Those of {@link features} that were added here and aren't in the campaign's
+   * file yet. Kept apart so loading a newer version of the file retains them.
+   */
+  const added = ref<CampaignFeature[]>([])
+
   /** Per-sample labelling records, keyed by sample_id. Persisted in IndexedDB. */
   const sampleRecords = ref<Record<string, SampleRecord>>({})
 
@@ -125,12 +136,23 @@ export const useCampaignStore = defineStore('campaign', () => {
 
   /** Labelling status for each sample_id: 'unlabelled' | 'complete' */
   function labellingStatus(sampleId: string): 'unlabelled' | 'complete' {
-    const record = sampleRecords.value[sampleId]
-    if (!record) return 'unlabelled'
-    const fields = schema.value?.fields ?? []
-    const required = fields.filter(f => f.required && f.type !== 'display')
-    if (required.length === 0) return 'complete'
-    return required.every(f => record[f.key] != null && record[f.key] !== '') ? 'complete' : 'unlabelled'
+    return isComplete(sampleRecords.value[sampleId], schema.value?.fields) ? 'complete' : 'unlabelled'
+  }
+
+  const completedCount = computed(() =>
+    features.value.filter(f => labellingStatus(f.properties.sample_id) === 'complete').length
+  )
+
+  /** Writes of labels that may still be running; see {@link flush}. */
+  let writing: Promise<unknown> = Promise.resolve()
+
+  function storeRecords(name: string) {
+    writing = Promise.all([writing, saveCampaignRecords(name, sampleRecords.value).catch(() => {})])
+  }
+
+  /** Wait until saved labels are stored. Needed before leaving the page. */
+  async function flush(): Promise<void> {
+    await writing
   }
 
   /**
@@ -138,10 +160,11 @@ export const useCampaignStore = defineStore('campaign', () => {
    * Returns true if IDB had data for this campaign, false otherwise.
    */
   async function loadFromIdb(name: string): Promise<boolean> {
-    const [storedSchema, storedFeatures, storedRecords] = await Promise.all([
+    const [storedSchema, storedFeatures, storedRecords, storedAdded] = await Promise.all([
       loadCampaignSchema(name),
       loadCampaignFeatures(name),
       loadCampaignRecords(name),
+      loadAddedFeatures(name),
     ])
 
     if (!storedSchema && !storedFeatures) {
@@ -152,7 +175,8 @@ export const useCampaignStore = defineStore('campaign', () => {
     if (storedSchema?.startDate && storedSchema.endDate) {
       appStore.setDateRange(storedSchema.startDate, storedSchema.endDate)
     }
-    features.value = storedFeatures ?? []
+    added.value = storedAdded ?? []
+    features.value = [...storedFeatures ?? [], ...added.value]
     sampleRecords.value = storedRecords ?? {}
     readOnly.value = false
     sessionValues.value = {}
@@ -167,6 +191,7 @@ export const useCampaignStore = defineStore('campaign', () => {
   function loadShared(linkSchema: CampaignParams): void {
     schema.value = linkSchema
     features.value = []
+    added.value = []
     sampleRecords.value = {}
     sessionValues.value = {}
     readOnly.value = true
@@ -211,12 +236,24 @@ export const useCampaignStore = defineStore('campaign', () => {
     const reopening = previous?.name === name && !readOnly.value
     const fromFile = recordsFromFeatures(geojson.features)
 
+    /** The file's contents with what was labelled and added here on top. */
+    function mergeLocal(records: Record<string, SampleRecord>, base: CampaignFeature[], localAdded: CampaignFeature[]) {
+      const rebased = rebaseAdded(geojson.features, localAdded)
+      return {
+        added: rebased.added,
+        records: mergeRecords(fromFile, renameRecords(records, rebased.renamed), recordsFromFeatures(base)),
+      }
+    }
+
     // The local side of the merge. What is open is at least as recent as IDB.
     // Requested before the new features are written below, so it's the old ones.
-    const openRecords = reopening ? mergeRecords(fromFile, sampleRecords.value, recordsFromFeatures(features.value)) : null
+    const addedHere = new Set(added.value)
+    const openLocal = reopening && opts.prefer !== 'remote'
+      ? mergeLocal(sampleRecords.value, features.value.filter(f => !addedHere.has(f)), added.value)
+      : null
     const stored = reopening || opts.prefer === 'remote'
       ? null
-      : Promise.all([loadCampaignRecords(name), loadCampaignFeatures(name)]).catch(() => null)
+      : Promise.all([loadCampaignRecords(name), loadCampaignFeatures(name), loadAddedFeatures(name)]).catch(() => null)
 
     // An unchanged definition keeps its object, so forms editing it aren't reset.
     if (!reopening || !sameDefinition(previous, next)) schema.value = next
@@ -226,7 +263,9 @@ export const useCampaignStore = defineStore('campaign', () => {
       appStore.setDateRange(next.startDate, next.endDate)
     }
     readOnly.value = false
-    features.value = geojson.features
+    let merged = openLocal ?? { records: fromFile, added: [] as CampaignFeature[] }
+    added.value = merged.added
+    features.value = [...geojson.features, ...added.value]
     revision.value++
     const fileRevision = revision.value
     saveCampaignSchema(name, next).catch(() => {})
@@ -235,42 +274,61 @@ export const useCampaignStore = defineStore('campaign', () => {
 
     // Set synchronously first so callers that don't await still see the file's
     // contents immediately; the IDB merge below only refines it.
-    let records = opts.prefer !== 'remote' && openRecords ? openRecords : fromFile
-    sampleRecords.value = records
+    sampleRecords.value = merged.records
 
     const local = await stored
     if (local) {
-      const [storedRecords, storedFeatures] = local
-      records = mergeRecords(fromFile, storedRecords ?? {}, recordsFromFeatures(storedFeatures ?? []))
+      const [storedRecords, storedFeatures, storedAdded] = local
+      merged = mergeLocal(storedRecords ?? {}, storedFeatures ?? [], storedAdded ?? [])
     }
     // Unless another campaign was opened while IDB was reading.
     if (schema.value?.name === name) {
-      if (local) sampleRecords.value = records
-      if (opts.keepSchema || !deepEqual(records, fromFile)) revision.value++
+      if (local) {
+        sampleRecords.value = merged.records
+        if (merged.added.length) {
+          added.value = merged.added
+          features.value = [...geojson.features, ...added.value]
+        }
+      }
+      if (opts.keepSchema || merged.added.length || !deepEqual(merged.records, fromFile)) revision.value++
     }
-    await saveCampaignRecords(name, records).catch(() => {})
+    await saveCampaignRecords(name, merged.records).catch(() => {})
+    // If they couldn't be read, they may still be there.
+    if (!stored || local) await saveAddedFeatures(name, merged.added).catch(() => {})
 
     return { fileRevision }
   }
 
   /** Note that the campaign's file now holds `pushed`: later loads compare against it. */
-  function markPushed({ campaign: { name }, features: pushed }: CampaignGeoJSON) {
-    if (schema.value?.name === name) features.value = pushed
-    saveCampaignFeatures(name, pushed).catch(() => {})
+  async function markPushed({ campaign: { name }, features: pushed }: CampaignGeoJSON): Promise<void> {
+    const ids = new Set(pushed.map(f => String(f.properties.sample_id)))
+    const missing = (list: CampaignFeature[]) => list.filter(f => !ids.has(String(f.properties.sample_id)))
+    const isOpen = schema.value?.name === name
+    if (isOpen) {
+      // Points added while the push was running.
+      added.value = missing(added.value)
+      features.value = [...pushed, ...added.value]
+    }
+    try {
+      const remaining = isOpen ? added.value : missing(await loadAddedFeatures(name) ?? [])
+      await saveCampaignFeatures(name, pushed)
+      await saveAddedFeatures(name, remaining)
+    } catch { /* still in memory */ }
   }
 
-  function loadMinimalGeoJSON(geojson: { type: string; features: Array<{ type: string; geometry: CampaignFeature['geometry']; properties: { sample_id: string } }> }) {
-    const mapped: CampaignFeature[] = geojson.features.map(f => ({
-      type: 'Feature',
-      geometry: f.geometry,
-      properties: { sample_id: f.properties.sample_id },
-    }))
-    readOnly.value = false
-    features.value = mapped
+  /** Add samples to the open campaign. See newSamples() for making them. */
+  async function addFeatures(samples: CampaignFeature[]): Promise<void> {
+    const name = schema.value?.name
+    if (!name || readOnly.value || !samples.length) return
+    added.value = [...added.value, ...samples]
+    features.value = [...features.value, ...samples]
     revision.value++
-    if (schema.value?.name) {
-      saveCampaignFeatures(schema.value.name, mapped).catch(() => {})
+    const records = recordsFromFeatures(samples)
+    if (Object.keys(records).length) {
+      sampleRecords.value = { ...sampleRecords.value, ...records }
+      storeRecords(name)
     }
+    await saveAddedFeatures(name, added.value)
   }
 
   function saveSampleRecord(sampleId: string, record: SampleRecord) {
@@ -284,7 +342,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       }
     }
     if (schema.value?.name) {
-      saveCampaignRecords(schema.value.name, sampleRecords.value).catch(() => {})
+      storeRecords(schema.value.name)
     }
   }
 
@@ -353,27 +411,58 @@ export const useCampaignStore = defineStore('campaign', () => {
     }
   }
 
-  /** Activate a new campaign schema (e.g. from the admin panel). Saves to IDB.
-   *  Features and records are preserved when only schema properties change, not the name. */
-  function setSchema(params: CampaignParams) {
-    const nameChanged = schema.value?.name !== params.name
-    schema.value = params
+  async function assertNameIsFree(name: string): Promise<void> {
+    if ((await listCampaignNames()).includes(name)) {
+      throw new Error(`There already is a campaign called "${name}" in this browser.`)
+    }
+  }
+
+  /** Start a campaign and store it. Fails if the name is taken. */
+  async function create(params: CampaignParams, samples: CampaignFeature[]): Promise<void> {
+    const { name } = params
+    await assertNameIsFree(name)
+    try {
+      await saveCampaignFeatures(name, samples)
+      await saveAddedFeatures(name, [])
+      await saveCampaignRecords(name, recordsFromFeatures(samples))
+      await saveCampaignSchema(name, params)
+      await loadFromIdb(name)
+    } catch (e) {
+      // Nothing half-made stays behind. The name was free, so this is all ours.
+      await deleteStoredCampaign(name).catch(() => {})
+      throw e
+    }
+  }
+
+  /** Change the form, flags or dates of the open campaign. The name only changes with {@link rename}. */
+  async function updateSchema(params: Omit<CampaignParams, 'name'>): Promise<void> {
+    if (!schema.value || readOnly.value) return
+    const next = { ...params, name: schema.value.name }
+    const { startDate, endDate } = schema.value
+    if (sameDefinition(schema.value, next)) return
+    schema.value = next
     revision.value++
-    if (nameChanged) {
-      features.value = []
-      sampleRecords.value = {}
-      sessionValues.value = {}
-      saveCampaignRecords(params.name, {}).catch(() => {})
+    if (next.startDate && next.endDate && (next.startDate !== startDate || next.endDate !== endDate)) {
+      appStore.setDateRange(next.startDate, next.endDate)
     }
-    if (params.startDate && params.endDate) {
-      appStore.setDateRange(params.startDate, params.endDate)
-    }
-    saveCampaignSchema(params.name, params).catch(() => {})
+    await saveCampaignSchema(next.name, next)
+  }
+
+  /** Rename the open campaign, with everything stored for it. Fails if the name is taken. */
+  async function rename(name: string): Promise<void> {
+    const current = schema.value
+    if (!current || readOnly.value || name === current.name) return
+    await assertNameIsFree(name)
+    await flush()
+    await renameStoredCampaign(current.name, name)
+    schema.value = { ...current, name }
+    revision.value++
   }
 
   function clear() {
     schema.value = null
     features.value = []
+    added.value = []
     sampleRecords.value = {}
     sessionValues.value = {}
     readOnly.value = false
@@ -383,6 +472,9 @@ export const useCampaignStore = defineStore('campaign', () => {
   return {
     schema,
     features,
+    added,
+    completedCount,
+    flush,
     sampleRecords,
     revision,
     readOnly,
@@ -395,10 +487,12 @@ export const useCampaignStore = defineStore('campaign', () => {
     loadFromIdb,
     loadShared,
     openFromLink,
-    setSchema,
+    create,
+    updateSchema,
+    rename,
+    addFeatures,
     loadGeoJSON,
     markPushed,
-    loadMinimalGeoJSON,
     saveSampleRecord,
     getSampleRecord,
     buildInitialRecord,

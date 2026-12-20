@@ -26,7 +26,7 @@ The interface offers different conceptual usage modes.
 1. Viewing mode
 2. Campaign mode
 
-Sampled points for both modes can be shared by simply sharing the current URL. For a campaign on GitHub the URL points to the campaign file, so whoever opens it needs access to the repository. 
+Sampled points for both modes can be shared by simply sharing the current URL. For a campaign on GitHub the URL points to the campaign file, so whoever opens it needs access to the repository. A campaign opened from a web address (**Open… → Web address**, e.g. a raw GitHub link, a gist or a Zenodo file) is shared as `?url=<address>`: anyone can open that without an account, label in their browser and download the result. 
 
 This is an example for a simple point in "viewing mode":
 
@@ -154,15 +154,19 @@ Here's a very basic example of a valid geojson file:
 
 See also: [assets/raw_samples.geojson](assets/raw_samples.geojson). This file can be created in any mainstream GIS application.
 
-Once you have a file with all the points which will need to be labelled, you can import it into the labelling interface to add additional fields which need to be collected and to assign flags to be set within the time-series.
+Once you have a file with all the points which will need to be labelled, click **New…** under "Campaigns" on the start page, or `Campaign ▸ New…` in the toolbar:
 
-![Description how campaigns can be created](./assets/README_campaign.png)
+1. Give the campaign a name, the start and end of the time-series to label, and choose a template, or copy the labels and form of a campaign you already have.
+2. Add the points: choose your GeoJSON, paste coordinates or click on the map. IDs are assigned to points without one. You can also skip this and add points later.
+3. Adjust the flags and the metadata fields the labellers need to fill out per sample.
 
-1. Select the "Campaign Admin" layout preset
-3. Add campaign name, start and end of the time-series to label, any codes and flag mappings as well as metadata fields the labellers need to fill out per sample.
-4. Apply those changes
-2. Now upload your prepared GeoJSON, the previously created labelling schema will be applied to the file
-5. Finally you can at any time download your GeoJSON again with all applied changes
+The campaign is stored in your browser, and the start page lists it so you can continue where you left off. Everything else is in the `Campaign` menu:
+
+- **Open…**: a campaign from this browser, a file, a web address or GitHub
+- **Add points…**: extend the campaign at any time, also while others are labelling it. Points at a coordinate which is already in the campaign are skipped
+- **Edit labels & form…**: change the name, dates, flags and fields
+- **Save to GitHub…** / **Pull / Push…**: keep the campaign in a GitHub repository to work on it together
+- **Download GeoJSON**: the campaign with everything labelled so far
 
 After doing these changes your exported GeoJSON will now look like this:
 
@@ -241,7 +245,7 @@ You can also download the file here: [assets/example_campaign.geojson](assets/ex
 
 ![Overview of labelling preset](assets/README_labeling.png)
 
-Switch to the Layout preset `2 - Interpretation Layout`. Then, in the lower right overview map, navigate to
+Switch to the Layout preset `Interpretation Layout`. Then, in the lower right overview map, navigate to
 and click on one of the points which were added in the labelling campaign.
 
 You can view spatial context of each point in the time-series plots by clicking on a point. The satellite images in the maps will update to that date. 
@@ -254,7 +258,7 @@ Once all edits are done, the interpreter can click `Save & Next` to navigate to 
 
 ### Labelling Keyboard shortcuts
 
-To make the labelling faster, some keyboard shortcuts are defined. You can see the available keyboard shortcuts by clicking the `?` at the top toolbar.
+To make the labelling faster, some keyboard shortcuts are defined. You can see the available keyboard shortcuts with `Help ▸ Keyboard shortcuts` in the toolbar, or by pressing `?`.
 
 To assign a flag using keyboard shortcuts, you can navigate through the time-series with the arrow keys, once you have selected a timestamp which needs to be labelled, hit `f` to highlight the flag selection, use your keyboard to type the appropriate code and hit enter. Once everything is set you can hit `n` to go to the next sample.
 
@@ -264,7 +268,11 @@ To assign a flag using keyboard shortcuts, you can navigate through the time-ser
 
 All of the layout can be modified. It is a plug-in based system using dockview. This means, that all panels can be adjusted as needed and additional plug-ins can be added (if for example three maps or time-series with different indices are necessary). Individual panels can also be undocked into external windows, however this might be buggy for some plug-ins.
 
-Once happy with the layout, it can be permanently saved using the `Save...` button in the top toolbar.
+Panels are added with `Layout ▸ Add panel`. Once happy with the layout, it can be permanently saved with `Layout ▸ Save layout as…`, and later chosen again from the `Layout` menu.
+
+### Campaign templates
+
+The templates offered for new campaigns are JSON files in [src/campaigns/templates](src/campaigns/templates), with a name, a description, flags and fields. To offer your own when self-hosting, add a file there.
 
 ### Satellite WMS Maps
 
@@ -283,6 +291,8 @@ There are two ways to deploy:
 - **Cloudflare Workers** (`npm run deploy`): the same site plus a small login proxy ([worker/auth-proxy.ts](worker/auth-proxy.ts)) under `/cdse-auth/*`, which enables "Log in with CDSE" (OAuth device flow with CDSE's default openEO client, no client ID needed). The proxy is needed because CDSE's identity server rejects login calls from browser origins it doesn't know. Static assets don't invoke the Worker, only logins and token renewals do. Client credentials keep working as a fallback.
 
 Which one you get is decided by `VITE_AUTH_PROXY` at build time (set in `.env.development` and `.env.cloudflare`). `npm run dev` runs the proxy locally; `npm run dev:static` runs without it.
+
+The same Worker can also offer **"Log in with GitHub"** for campaigns stored on GitHub ([worker/github-auth.ts](worker/github-auth.ts), enabled by `VITE_GITHUB_AUTH`). It needs a GitHub App of your own: repository permissions *Contents: read and write* only, webhooks off, "Expire user authorization tokens" and "Request user authorization (OAuth) during installation" on, and `https://<your-site>/gh-auth/callback` as callback URL. Put its client ID and slug into `GITHUB_CLIENT_ID` and `GITHUB_APP_SLUG` in [wrangler.jsonc](wrangler.jsonc), and its client secret in with `npx wrangler secret put GITHUB_CLIENT_SECRET`. For `npm run dev`, use a separate app with `http://localhost:5173/gh-auth/callback` and put all three into `.dev.vars` (see [.dev.vars.example](.dev.vars.example)). Without an app, and on static deployments, campaigns can still be pushed with a fine-grained personal access token.
 
 ## Roadmap
 

@@ -16,10 +16,20 @@
       <button class="btn" :disabled="githubStore.isBusy" @click="githubStore.retry()">
         {{ githubStore.status === 'pulling' ? 'Loading…' : 'Retry' }}
       </button>
-      <button v-if="tokenMayHelp && !showToken" class="btn" @click="showToken = true">
+      <template v-if="tokenMayHelp && githubStore.loginAvailable">
+        <button v-if="githubStore.isApp" class="btn" :disabled="githubStore.loggingIn" @click="loginThen(githubStore.grantAccess)">
+          {{ githubStore.loggingIn ? 'Waiting for GitHub…' : 'Grant access to this repository' }}
+        </button>
+        <button v-else class="btn" :disabled="githubStore.loggingIn" @click="loginThen(githubStore.loginWithGithub)">
+          {{ githubStore.loggingIn ? 'Waiting for GitHub…' : 'Log in with GitHub' }}
+        </button>
+        <button v-if="githubStore.loggingIn" class="btn" @click="githubStore.cancelLogin()">Cancel</button>
+      </template>
+      <button v-if="tokenMayHelp && !showToken && !githubStore.isApp" class="btn" @click="showToken = true">
         {{ githubStore.token ? 'Change token' : 'Connect token' }}
       </button>
     </div>
+    <span v-if="githubStore.loginError" class="token-error">{{ githubStore.loginError }}</span>
 
     <form v-if="tokenMayHelp && showToken" class="token-form" @submit.prevent="connect">
       <input v-model="token" type="password" placeholder="github_pat_…" aria-label="GitHub token" autocomplete="off" />
@@ -61,6 +71,11 @@ const token = ref('')
 const remember = ref(githubStore.isPersisted())
 const connecting = ref(false)
 const tokenError = ref('')
+
+/** Log in (or grant access) in a popup, then load again if that worked. */
+async function loginThen(run: () => Promise<boolean>) {
+  if (await run()) await githubStore.retry()
+}
 
 async function connect() {
   tokenError.value = ''

@@ -1,7 +1,7 @@
 export interface PanelPlugin {
   /** Vue component name registered via app.component() */
   id: string
-  /** Display name shown in the "Add Panel" menu */
+  /** Display name shown under Layout ▸ Add panel */
   name: string
   /** If true, only one instance may be open at a time (uses id as panel id) */
   singleton: boolean
@@ -40,24 +40,6 @@ export const PANEL_PLUGINS: PanelPlugin[] = [
     name: 'Campaign Map',
     singleton: true,
     defaultTitle: 'Campaign Map',
-  },
-  {
-    id: 'campaignAdminPanel',
-    name: 'Campaign Admin',
-    singleton: true,
-    defaultTitle: 'Campaign Admin',
-  },
-  {
-    id: 'campaignUploadPanel',
-    name: 'Campaign Upload / Export',
-    singleton: true,
-    defaultTitle: 'Upload / Export',
-  },
-  {
-    id: 'campaignGithubPanel',
-    name: 'Campaign GitHub Sync',
-    singleton: true,
-    defaultTitle: 'GitHub',
   },
   {
     id: 'labellingFormPanel',

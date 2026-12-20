@@ -360,3 +360,36 @@ describe('the queue', () => {
     expect(labelling.queueNote).toBe('Queue finished.')
   })
 })
+
+describe('resuming a campaign', () => {
+  const three: [Id, Point][] = [[1, P1], [2, P2], [3, P3]]
+  const at = () => useAppStore().coordinate
+
+  it('returns to the last sample if it is still to do, otherwise the first that is', async () => {
+    storeCampaign('A', three, { 1: { confidence: 'x' } })
+    await useCampaignStore().loadFromIdb('A')
+    useLabellingStore().resume('3')
+    expect(at()).toEqual(P3)
+    useLabellingStore().resume('1')
+    expect(at()).toEqual(P2)
+    useLabellingStore().resume('gone')
+    expect(at()).toEqual(P2)
+  })
+
+  it('follows the queue before the rule', async () => {
+    storeCampaign('A', three)
+    localStorage.setItem('campaign-nav:A', JSON.stringify({ queue: ['3'] }))
+    await useCampaignStore().loadFromIdb('A')
+    useLabellingStore().resume()
+    expect(at()).toEqual(P3)
+  })
+
+  it('remembers the last sample and the progress', async () => {
+    storeCampaign('A', three, { 1: { confidence: 'x' } })
+    await useCampaignStore().loadFromIdb('A')
+    useLabellingStore().resume('3')
+    await nextTick()
+    await nextTick()
+    expect(JSON.parse(idb.meta.get('A')!)).toMatchObject({ sampleId: '3', total: 3, done: 1 })
+  })
+})

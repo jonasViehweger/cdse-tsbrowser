@@ -9,6 +9,7 @@ import {
   resolveRefAndPath,
   listBranches,
   listCampaignFiles,
+  listAccessibleRepos,
   fetchDefaultBranch,
   GithubError,
 } from './githubApi'
@@ -383,5 +384,30 @@ describe('putCampaignFile with a large file', () => {
     await putCampaignFile({ ...SRC, ref: 'fix/improve-labels', sha: 'old1' }, BIG, 'm', 'tok')
     const urls = fetchMock.mock.calls.map(c => c[0] as string)
     expect(urls.some(u => u.includes('/git/ref/heads/fix/improve-labels'))).toBe(true)
+  })
+})
+
+describe('listAccessibleRepos', () => {
+  const repo = (owner: string, name: string, push = true) =>
+    ({ name, owner: { login: owner }, private: true, permissions: { push } })
+
+  it('lists the repositories of every installation, sorted and without duplicates', async () => {
+    const page2 = Array.from({ length: 5 }, (_, i) => repo('org', `r${100 + i}`))
+    const page1 = Array.from({ length: 100 }, (_, i) => repo('org', `r${String(i).padStart(3, '0')}`))
+    const fetchMock = vi.fn(async (url: string, _init: RequestInit) => {
+      if (url.includes('/user/installations?')) return jsonResponse({ total_count: 2, installations: [{ id: 1 }, { id: 2 }] })
+      if (url.includes('/installations/1/repositories')) return jsonResponse({ total_count: 2, repositories: [repo('me', 'b'), repo('me', 'a', false)] })
+      if (url.includes('&page=1')) return jsonResponse({ total_count: 106, repositories: [...page1, repo('me', 'b')] })
+      return jsonResponse({ total_count: 106, repositories: page2 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const repos = await listAccessibleRepos('ghu_x')
+    expect(repos.slice(0, 2)).toEqual([
+      { owner: 'me', repo: 'a', private: true, canPush: false },
+      { owner: 'me', repo: 'b', private: true, canPush: true },
+    ])
+    expect(repos.filter(r => r.owner === 'org')).toHaveLength(105)
+    expect(fetchMock.mock.calls.every(([, init]) => (init.headers as Record<string, string>).Authorization === 'Bearer ghu_x')).toBe(true)
   })
 })
