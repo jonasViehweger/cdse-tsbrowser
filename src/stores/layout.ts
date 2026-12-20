@@ -1,10 +1,14 @@
 import { defineStore } from 'pinia'
 import { shallowRef, ref } from 'vue'
 import type { DockviewApi } from 'dockview-vue'
+import { PANEL_PLUGINS } from '../plugins/registry'
+import { withoutUnknownPanels } from '../layout/migrate'
 import { LAYOUT_PRESETS, DEFAULT_PRESET_ID, type LayoutPreset } from '../layout/presets'
 
 const LAYOUT_KEY = 'cdse-ts-browser-layout'
 const USER_LAYOUTS_KEY = 'cdse-ts-browser-user-layouts'
+
+const PANEL_IDS = new Set(PANEL_PLUGINS.map(p => p.id))
 
 export interface UserLayout {
   id: string
@@ -78,8 +82,10 @@ export const useLayoutStore = defineStore('layout', () => {
 
   function applyUserLayout(layout: UserLayout) {
     if (!api.value) return
+    const snapshot = withoutUnknownPanels(layout.snapshot, PANEL_IDS)
+    if (!snapshot) { applyDefault(); return }
     ;[...api.value.panels].forEach(p => api.value!.removePanel(p))
-    api.value.fromJSON(layout.snapshot as Parameters<DockviewApi['fromJSON']>[0])
+    api.value.fromJSON(snapshot as Parameters<DockviewApi['fromJSON']>[0])
     currentPresetId.value = layout.id
     saveLayout()
   }
@@ -98,7 +104,11 @@ export const useLayoutStore = defineStore('layout', () => {
     const saved = localStorage.getItem(LAYOUT_KEY)
     if (!saved) return false
     try {
-      api.value.fromJSON(JSON.parse(saved))
+      const original = JSON.parse(saved)
+      const snapshot = withoutUnknownPanels(original, PANEL_IDS)
+      // Of the former admin layout only the campaign map is left, which is no use alone.
+      if (!snapshot || (snapshot !== original && Object.keys((snapshot as typeof original).panels).length < 2)) return false
+      api.value.fromJSON(snapshot as Parameters<DockviewApi['fromJSON']>[0])
       return true
     } catch {
       localStorage.removeItem(LAYOUT_KEY)

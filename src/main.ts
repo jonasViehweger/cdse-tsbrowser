@@ -8,15 +8,13 @@ import { fetchToken, resumeCdseSession } from './services/auth'
 import { useCampaignStore } from './stores/campaign'
 import { useGithubStore } from './stores/github'
 import { useAppStore } from './stores/app'
+import { ignoreStrayFileDrops } from './utils/fileDrop'
 import { parseUrl } from './utils/url'
 import TimeSeriesPanel from './plugins/timeSeries/TimeSeriesPanel.vue'
 import FlagEditorPanel from './plugins/flagEditor/FlagEditorPanel.vue'
 import MapPanel from './plugins/map/MapPanel.vue'
 import WaybackPanel from './plugins/wayback/WaybackPanel.vue'
 import CampaignMapPanel from './plugins/campaign/CampaignMapPanel.vue'
-import CampaignAdminPanel from './plugins/campaign/CampaignAdminPanel.vue'
-import CampaignUploadPanel from './plugins/campaign/CampaignUploadPanel.vue'
-import CampaignGithubPanel from './plugins/campaignGithub/CampaignGithubPanel.vue'
 import LabellingFormPanel from './plugins/campaign/LabellingFormPanel.vue'
 import CoordinateInputPanel from './plugins/coordinateInput/CoordinateInputPanel.vue'
 import PanelSettingsButton from './components/PanelSettingsButton.vue'
@@ -32,9 +30,6 @@ async function init() {
   app.component('mapPanel', MapPanel)
   app.component('waybackPanel', WaybackPanel)
   app.component('campaignMapPanel', CampaignMapPanel)
-  app.component('campaignAdminPanel', CampaignAdminPanel)
-  app.component('campaignUploadPanel', CampaignUploadPanel)
-  app.component('campaignGithubPanel', CampaignGithubPanel)
   app.component('labellingFormPanel', LabellingFormPanel)
   app.component('coordinateInputPanel', CoordinateInputPanel)
   app.component('panelSettingsButton', PanelSettingsButton)
@@ -86,6 +81,7 @@ async function init() {
     await githubStore.checkForUpdates()
   }
 
+  ignoreStrayFileDrops()
   app.mount('#app')
 }
 

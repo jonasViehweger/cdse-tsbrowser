@@ -1,0 +1,130 @@
+/* Form elements shared by the campaign dialogs. */
+
+.dlg {
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.dlg a { color: var(--accent); }
+
+.dlg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dlg-heading {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.dlg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dlg-field {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dlg-label,
+.dlg-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.dlg-error { color: var(--red); line-height: 1.45; }
+
+.dlg-input {
+  background: var(--bg-input);
+  border: 1px solid var(--border-mid);
+  border-radius: 4px;
+  color: var(--text);
+  color-scheme: dark;
+  font: inherit;
+  min-width: 0;
+  padding: 6px 8px;
+  width: 100%;
+}
+
+[data-theme="light"] .dlg-input { color-scheme: light; }
+.dlg-input:focus { outline: none; border-color: var(--accent); }
+.dlg-input:disabled { opacity: 0.5; }
+
+.dlg-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-sub);
+  cursor: pointer;
+}
+
+.dlg-btn {
+  background: var(--bg-input);
+  border: 1px solid var(--border-mid);
+  border-radius: 4px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  padding: 6px 14px;
+  white-space: nowrap;
+}
+
+.dlg-btn:hover:not(:disabled) { background: var(--bg-hover); }
+.dlg-btn:disabled { opacity: 0.4; cursor: default; }
+.dlg-btn:focus-within,
+.dlg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.dlg-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.dlg-btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 80%, white); }
+
+.dlg-link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+  text-decoration: underline;
+}
+
+/* A real file input, only visually hidden, so it can be reached by keyboard. */
+.dlg-file { position: relative; display: inline-block; }
+.dlg-file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+
+.dlg-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dlg-tab {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font: inherit;
+  padding: 6px 12px;
+}
+
+.dlg-tab[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}

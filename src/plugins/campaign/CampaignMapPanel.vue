@@ -4,7 +4,7 @@
       <span v-if="!campaignStore.isActive" class="status-text">No campaign loaded.</span>
       <span v-else class="status-text">
         {{ campaignStore.features.length }} samples —
-        {{ completedCount }} complete
+        {{ campaignStore.completedCount }} complete
       </span>
       <span v-if="labelling.queue.length" class="queue-badge">Queue: {{ labelling.queue.length }} left</span>
       <span v-if="labelling.queueNote" class="queue-note">{{ labelling.queueNote }}</span>
@@ -96,10 +96,6 @@ const labelling = useLabellingStore()
 const mapEl = ref<HTMLDivElement | null>(null)
 const leaflet = useLeafletMap(mapEl, props, { zoom: 10, follow: 'always' })
 const markerLayer = new L.LayerGroup()
-
-const completedCount = computed(() =>
-  campaignStore.features.filter(f => campaignStore.labellingStatus(f.properties.sample_id) === 'complete').length
-)
 
 const currentSampleId = computed(() => campaignStore.currentSampleId)
 

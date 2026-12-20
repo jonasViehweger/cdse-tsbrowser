@@ -1,6 +1,6 @@
 <template>
   <header class="toolbar">
-    <a class="toolbar-home" :href="homeUrl" title="Back to the start page">
+    <a class="toolbar-home" :href="homeUrl" title="Back to the start page" @click="goHome">
       <img src="/favicon.svg" alt="" class="toolbar-logo" />
       <span class="toolbar-title">CDSE TS Browser</span>
     </a>
@@ -47,32 +47,17 @@
       </template>
     </div>
 
-    <!-- Campaign selector -->
-    <div class="campaign-controls">
-      <span class="campaign-label">Campaign:</span>
-      <select class="campaign-select" :value="campaignStore.schema?.name ?? ''" @change="onCampaignChange">
-        <option value="">— none —</option>
-        <option v-for="name in campaignNames" :key="name" :value="name">{{ name }}</option>
-      </select>
-      <span v-if="githubStore.status === 'pulling'" class="campaign-label">Checking GitHub…</span>
-    </div>
+    <CampaignMenu />
 
-    <!-- Add Panel dropdown -->
-    <div class="add-panel-wrapper" ref="dropdownRef">
-      <button class="add-btn" @click="toggleDropdown">+ Add Panel</button>
-      <div v-if="dropdownOpen" class="add-dropdown" :style="dropdownStyle">
-        <button
-          v-for="plugin in PANEL_PLUGINS"
-          :key="plugin.id"
-          class="dropdown-item"
-          :disabled="isDisabled(plugin)"
-          :title="isDisabled(plugin) ? 'Already open' : ''"
-          @click="addPanel(plugin)"
-        >
-          {{ plugin.name }}
-        </button>
-      </div>
-    </div>
+    <ToolbarMenu label="+ Add Panel">
+      <button
+        v-for="plugin in PANEL_PLUGINS"
+        :key="plugin.id"
+        :disabled="isDisabled(plugin)"
+        :title="isDisabled(plugin) ? 'Already open' : ''"
+        @click="addPanel(plugin)"
+      >{{ plugin.name }}</button>
+    </ToolbarMenu>
 
     <div class="toolbar-right">
       <button class="theme-btn" :title="`Theme: ${appStore.theme} — click to cycle`" @click="appStore.toggleTheme()">
@@ -86,17 +71,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { disconnect } from '../services/auth'
 import { useAppStore } from '../stores/app'
 import { useLayoutStore } from '../stores/layout'
 import { useCampaignStore } from '../stores/campaign'
-import { useGithubStore } from '../stores/github'
-import { useLabellingStore } from '../stores/labelling'
+import { useCampaignActions } from '../composables/useCampaignActions'
 import { PANEL_PLUGINS, type PanelPlugin } from '../plugins/registry'
 import { LAYOUT_PRESETS } from '../layout/presets'
-import { listCampaignNames } from '../utils/campaignIdb'
+import ToolbarMenu from './ToolbarMenu.vue'
+import CampaignMenu from './campaign/CampaignMenu.vue'
 
 defineEmits<{ openSettings: []; openShortcuts: [] }>()
 
@@ -104,88 +89,24 @@ const appStore = useAppStore()
 const authStore = useAuthStore()
 const layoutStore = useLayoutStore()
 const campaignStore = useCampaignStore()
-const labellingStore = useLabellingStore()
-const githubStore = useGithubStore()
-
-const campaignNames = ref<string[]>([])
-
-async function refreshCampaignNames() {
-  try {
-    const names = await listCampaignNames()
-    // The active campaign might not be in IDB yet (race with async schema write).
-    // Always include it so the select has a matching option immediately.
-    const current = campaignStore.schema?.name
-    if (current && !names.includes(current)) names.push(current)
-    campaignNames.value = names
-  } catch {
-    campaignNames.value = []
-  }
-}
-
-async function onCampaignChange(e: Event) {
-  const select = e.target as HTMLSelectElement
-  const name = select.value
-
-  // Keep the current draft before switching campaigns
-  if (!labellingStore.saveDraft() &&
-      !window.confirm('Your changes to this sample cannot be saved, because this campaign is read-only. Discard them?')) {
-    select.value = campaignStore.schema?.name ?? ''
-    return
-  }
-
-  if (!name) { campaignStore.clear(); return }
-  await campaignStore.loadFromIdb(name)
-  labellingStore.goToFirstOpen()
-  // The local copy shows right away; this brings it up to date or warns that it isn't.
-  await githubStore.checkForUpdates()
-}
-
-watch(() => campaignStore.schema?.name, refreshCampaignNames)
+const { keepDraft } = useCampaignActions()
 
 // The start page is the app with no coordinate in the query string, and App.vue
 // reads that once at setup — so this has to be a real navigation, not a route swap.
 const homeUrl = import.meta.env.BASE_URL
 
-const dropdownOpen = ref(false)
-const dropdownRef = ref<HTMLElement | null>(null)
-const dropdownStyle = ref({ top: '0px', left: '0px' })
+async function goHome(e: MouseEvent) {
+  // Opening it in another tab leaves this one as it is.
+  if (e.ctrlKey || e.metaKey || e.shiftKey) return
+  e.preventDefault()
+  if (!keepDraft()) return
+  await campaignStore.flush()
+  window.location.href = homeUrl
+}
 
 const saving = ref(false)
 const saveName = ref('')
 const saveInputRef = ref<HTMLInputElement | null>(null)
-
-/** Matches the min-width of .add-dropdown. */
-const DROPDOWN_WIDTH = 180
-const VIEWPORT_MARGIN = 8
-
-/** Anchor the fixed-position menu under its button, kept inside the viewport. */
-function positionDropdown() {
-  const rect = dropdownRef.value?.getBoundingClientRect()
-  if (!rect) return
-
-  const maxLeft = window.innerWidth - DROPDOWN_WIDTH - VIEWPORT_MARGIN
-  dropdownStyle.value = {
-    top: `${rect.bottom + 4}px`,
-    left: `${Math.max(VIEWPORT_MARGIN, Math.min(rect.left, maxLeft))}px`,
-  }
-}
-
-function toggleDropdown() {
-  dropdownOpen.value = !dropdownOpen.value
-  if (dropdownOpen.value) positionDropdown()
-}
-
-// The button moves when the toolbar is scrolled or the window resized, and a
-// fixed menu does not follow it — so re-anchor it while it is open.
-watch(dropdownOpen, (open) => {
-  if (open) {
-    window.addEventListener('scroll', positionDropdown, true)
-    window.addEventListener('resize', positionDropdown)
-  } else {
-    window.removeEventListener('scroll', positionDropdown, true)
-    window.removeEventListener('resize', positionDropdown)
-  }
-})
 
 function isDisabled(plugin: PanelPlugin): boolean {
   if (!plugin.singleton) return false
@@ -227,7 +148,6 @@ function freePanelId(pluginId: string, api: NonNullable<typeof layoutStore.api>)
 }
 
 function addPanel(plugin: PanelPlugin) {
-  dropdownOpen.value = false
   const api = layoutStore.api
   if (!api) return
 
@@ -239,22 +159,6 @@ function addPanel(plugin: PanelPlugin) {
     params: plugin.defaultParams,
   })
 }
-
-function onDocumentClick(e: MouseEvent) {
-  if (dropdownRef.value && !dropdownRef.value.contains(e.target as Node)) {
-    dropdownOpen.value = false
-  }
-}
-
-onMounted(() => {
-  document.addEventListener('click', onDocumentClick, true)
-  refreshCampaignNames()
-})
-onUnmounted(() => {
-  document.removeEventListener('click', onDocumentClick, true)
-  window.removeEventListener('scroll', positionDropdown, true)
-  window.removeEventListener('resize', positionDropdown)
-})
 
 const authTitle = computed(() => {
   if (authStore.cdseUser) return `Logged in to CDSE as ${authStore.cdseUser}`
@@ -316,28 +220,6 @@ const authTitle = computed(() => {
   font-size: 0.9rem;
   white-space: nowrap;
   color: var(--accent);
-}
-
-.campaign-controls {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.campaign-label {
-  color: var(--text-muted);
-  font-size: 0.78rem;
-  white-space: nowrap;
-}
-
-.campaign-select {
-  background: var(--bg-input);
-  border: 1px solid var(--border-mid);
-  border-radius: 4px;
-  color: var(--text);
-  font-size: 0.82rem;
-  padding: 4px 6px;
-  max-width: 160px;
 }
 
 .layout-controls {
@@ -403,58 +285,6 @@ const authTitle = computed(() => {
 
 .layout-btn-danger:hover {
   background: color-mix(in srgb, var(--red) 12%, transparent) !important;
-}
-
-.add-panel-wrapper {
-  position: relative;
-}
-
-.add-btn {
-  background: var(--bg-input);
-  border: 1px solid var(--border-mid);
-  border-radius: 4px;
-  color: var(--text);
-  cursor: pointer;
-  font-size: 0.82rem;
-  padding: 4px 10px;
-}
-
-.add-btn:hover {
-  background: var(--bg-hover);
-}
-
-/* Fixed, not absolute: the toolbar is now a scroll container, and an absolutely
-   positioned child would be clipped inside its 40px height. Coordinates come
-   from positionDropdown(). */
-.add-dropdown {
-  position: fixed;
-  background: var(--bg);
-  border: 1px solid var(--border-mid);
-  border-radius: 4px;
-  min-width: 180px;
-  z-index: 1000;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-}
-
-.dropdown-item {
-  display: block;
-  width: 100%;
-  background: transparent;
-  border: none;
-  color: var(--text);
-  cursor: pointer;
-  font-size: 0.82rem;
-  padding: 7px 12px;
-  text-align: left;
-}
-
-.dropdown-item:hover:not(:disabled) {
-  background: var(--bg-input);
-}
-
-.dropdown-item:disabled {
-  color: var(--border-mid);
-  cursor: default;
 }
 
 .toolbar-right {

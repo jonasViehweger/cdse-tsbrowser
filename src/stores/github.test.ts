@@ -194,7 +194,7 @@ describe('opening a stored campaign', () => {
 
   it('does not contact GitHub for a campaign that is not there', async () => {
     const { campaign, github } = newPage()
-    campaign.setSchema({ name: 'Local' })
+    await campaign.create({ name: 'Local' }, [])
     vi.mocked(fetchCampaignFile).mockClear()
     await github.checkForUpdates()
     expect(fetchCampaignFile).not.toHaveBeenCalled()
@@ -208,7 +208,7 @@ describe('opening a stored campaign', () => {
     await campaign.loadFromIdb('A')
     const check = github.checkForUpdates()
     await vi.waitFor(() => expect(github.status).toBe('pulling'))
-    campaign.setSchema({ name: 'B' })
+    await campaign.create({ name: 'B' }, [])
     await settle()
     expect(github.status).toBe('idle')
     answer({ text: JSON.stringify(file({ 1: {}, 2: {} })), sha: 'late' })
@@ -268,7 +268,7 @@ describe("the campaign's definition", () => {
   it('keeps edits that are not pushed, across reloads, and says so', async () => {
     const { campaign, github } = await syncedBefore(file({ 1: {} }))
     await github.openLink(SRC)
-    campaign.setSchema(extended)
+    await campaign.updateSchema(extended)
     await settle()
     onGithub(file({ 1: {} }, { fields: [field('changed there')] }))
     for (let i = 0; i < 2; i++) {
@@ -299,7 +299,7 @@ describe("the campaign's definition", () => {
     const { app, campaign, github } = await syncedBefore(file({ 1: {} }))
     await github.openLink(SRC)
     github.token = 't'
-    campaign.setSchema(extended)
+    await campaign.updateSchema(extended)
     app.setDateRange('2015-01-01', '2015-02-01')
     await github.push()
     expect(github.hasDefinitionChanges).toBe(false)
@@ -329,5 +329,118 @@ describe('links without a GitHub source', () => {
     expect(campaign.readOnly).toBe(true)
     expect(campaign.features).toEqual([])
     expect(campaign.currentFields.map(f => f.key)).toEqual(['other'])
+  })
+})
+
+describe('points added here', () => {
+  const point = (id: string, at: number): CampaignFeature => ({
+    type: 'Feature', geometry: { type: 'Point', coordinates: [at, at] }, properties: { sample_id: id },
+  })
+  const ids = (features: CampaignFeature[]) => features.map(f => f.properties.sample_id)
+
+  async function withAddedPoint() {
+    const stores = await syncedBefore(file({ 1: {} }))
+    await stores.github.openLink(SRC)
+    await stores.campaign.addFeatures([point('2', 50)])
+    stores.campaign.saveSampleRecord('2', { kind: 'mine' })
+    await settle()
+    return stores
+  }
+
+  it('survive opening the campaign again, with their labels', async () => {
+    await withAddedPoint()
+    const { campaign, github } = newPage()
+    await github.openLink(SRC)
+    expect(ids(campaign.features)).toEqual(['1', '2'])
+    expect(campaign.getSampleRecord('2')).toEqual({ kind: 'mine' })
+    expect(github.isDirty).toBe(true)
+  })
+
+  it('survive a pull while the campaign is open', async () => {
+    const { campaign, github } = await withAddedPoint()
+    onGithub(file({ 1: {}, 3: {} }))
+    await github.refresh()
+    expect(ids(campaign.features)).toEqual(['1', '3', '2'])
+  })
+
+  it('move out of the way of a point someone else gave the same id', async () => {
+    const { campaign, github } = await withAddedPoint()
+    onGithub(file({ 1: {}, 2: { kind: 'theirs' } }))
+    await github.refresh()
+    expect(ids(campaign.features)).toEqual(['1', '2', '3'])
+    expect(campaign.getSampleRecord('2')).toEqual({ kind: 'theirs' })
+    expect(campaign.getSampleRecord('3')).toEqual({ kind: 'mine' })
+  })
+
+  it('are part of the file after a push', async () => {
+    const { campaign, github } = await withAddedPoint()
+    await github.connect('t', false).catch(() => {})
+    github.token = 't'
+    await github.push()
+    const pushed = JSON.parse(vi.mocked(putCampaignFile).mock.calls[0][1]) as CampaignGeoJSON
+    expect(ids(pushed.features)).toEqual(['1', '2'])
+    expect(campaign.added).toEqual([])
+    expect(github.isDirty).toBe(false)
+    expect(JSON.parse(idb.added.get('A')!)).toEqual([])
+    expect(ids(JSON.parse(idb.features.get('A')!))).toEqual(['1', '2'])
+  })
+
+  it('go when local changes are discarded', async () => {
+    const { campaign, github } = await withAddedPoint()
+    await github.refresh({ prefer: 'remote' })
+    expect(ids(campaign.features)).toEqual(['1'])
+    expect(github.isDirty).toBe(false)
+  })
+})
+
+describe('publishing', () => {
+  it('links the campaign to the new file', async () => {
+    githubFails(new GithubError('Not found', 'notfound', 404))
+    const { campaign, github } = newPage()
+    await campaign.create({ name: 'New', ...DATES }, [])
+    github.token = 't'
+    await github.publish(SRC)
+    expect(github.hasSource).toBe(true)
+    expect(github.isDirty).toBe(false)
+  })
+
+  it('never overwrites an existing file', async () => {
+    onGithub(file({ 1: {} }))
+    const { campaign, github } = newPage()
+    await campaign.create({ name: 'New', ...DATES }, [])
+    github.token = 't'
+    await expect(github.publish(SRC)).rejects.toThrow(/already exists/)
+    expect(putCampaignFile).not.toHaveBeenCalled()
+    expect(github.hasSource).toBe(false)
+  })
+})
+
+describe('names', () => {
+  it('cannot be taken over from another campaign, whose labels stay', async () => {
+    await syncedBefore(file({ 1: { kind: 'x' } }))
+    const { campaign } = newPage()
+    await expect(campaign.create({ name: 'A' }, [])).rejects.toThrow(/already/)
+    await campaign.create({ name: 'B' }, [])
+    await expect(campaign.rename('A')).rejects.toThrow(/already/)
+    expect(JSON.parse(idb.records.get('A')!)).toEqual({ 1: { kind: 'x' } })
+  })
+
+  it('leave nothing behind if creating fails', async () => {
+    const { app, campaign } = newPage()
+    app.setDateRange = () => { throw new Error('broken') }
+    await expect(campaign.create({ name: 'B', ...DATES }, file({ 1: {} }).features)).rejects.toThrow('broken')
+    for (const store of Object.values(idb)) expect(store.has('B')).toBe(false)
+  })
+
+  it('can be changed, keeping points and labels', async () => {
+    const { campaign } = newPage()
+    await campaign.create({ name: 'B' }, file({ 1: {} }).features)
+    campaign.saveSampleRecord('1', { kind: 'x' })
+    await campaign.rename('C')
+    expect(idb.schemas.has('B')).toBe(false)
+    await campaign.loadFromIdb('C')
+    expect(campaign.schema?.name).toBe('C')
+    expect(campaign.features).toHaveLength(1)
+    expect(campaign.getSampleRecord('1')).toEqual({ kind: 'x' })
   })
 })

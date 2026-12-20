@@ -331,23 +331,35 @@ export const useGithubStore = defineStore('github', () => {
   /** Commit the current campaign state back to its file. */
   async function push(message?: string): Promise<void> {
     if (!hasSource.value) throw new Error('No GitHub source configured for this campaign.')
+    await commit(source.value!, message)
+  }
+
+  /** Put a campaign that isn't on GitHub yet into a new file there, and keep it synced with that. */
+  async function publish(src: GithubSource, message?: string): Promise<void> {
+    await commit(src, message, true)
+  }
+
+  async function commit(src: GithubSource, message: string | undefined, isNew = false): Promise<void> {
     if (!token.value) throw new Error('Connect a GitHub token to push.')
+    if (!campaignStore.schema || campaignStore.readOnly) throw new Error('No campaign to push.')
 
     const op = beginOp('pushing')
-    const src = source.value!
     try {
+      // Captured before any request: labelling can continue while they're in
+      // flight, and that later work is genuinely unpushed.
       const geojson = campaignStore.exportGeoJSON(appStore.startDate, appStore.endDate)
-      const text = stringifyCampaign(geojson)
-
-      // Capture before the request: labelling can continue while it's in flight,
-      // and that later work is genuinely unpushed.
       const pushedRevision = campaignStore.revision
-      const pushedSchema = campaignStore.schema!
+      const pushedSchema = campaignStore.schema
+      const subject = message ?? defaultMessage()
+      const text = stringifyCampaign(geojson)
       const pushed = JSON.parse(text) as CampaignGeoJSON
 
-      const sha = await putCampaignFile(src, text, message ?? defaultMessage(), token.value)
+      if (isNew && await fileExists(src)) {
+        throw new GithubError(`${src.path} already exists there. Choose another name, or open that file instead.`, 'other')
+      }
+      const sha = await putCampaignFile(src, text, subject, token.value)
 
-      campaignStore.markPushed(pushed)
+      await campaignStore.markPushed(pushed)
       if (op === currentOp) setSource({ ...src, sha }, pushedSchema.name, pushedRevision, pushedSchema)
       else remember({ ...src, sha }, pushedSchema.name, pushedSchema)
     } catch (e) {
@@ -362,13 +374,21 @@ export const useGithubStore = defineStore('github', () => {
     }
   }
 
+  async function fileExists(src: GithubSource): Promise<boolean> {
+    try {
+      await fetchCampaignFile(src, token.value)
+      return true
+    } catch (e) {
+      if (e instanceof GithubError && e.kind === 'notfound') return false
+      throw e
+    }
+  }
+
   /** Commit subject used when the user doesn't write one. */
   function defaultMessage(): string {
     const name = campaignStore.schema?.name ?? 'campaign'
     const total = campaignStore.features.length
-    const done = campaignStore.features.filter(
-      f => campaignStore.labellingStatus(f.properties.sample_id) === 'complete'
-    ).length
+    const done = campaignStore.completedCount
     return `Update ${name} labels (${done}/${total} complete)`
   }
 
@@ -414,9 +434,9 @@ export const useGithubStore = defineStore('github', () => {
   }
 
   /**
-   * Follow the active campaign. Switching campaigns from the toolbar, renaming
-   * one in the admin panel, or loading a file all land here, so no panel has to
-   * remember to reconnect or clear the pointer itself.
+   * Follow the active campaign. Switching campaigns, renaming one, or loading a
+   * file all land here, so nothing else has to remember to reconnect or clear
+   * the pointer itself.
    *
    * A pull claims its campaign before loading it, so it isn't affected. Any
    * other change of campaign supersedes a pull or push still in flight.
@@ -454,6 +474,7 @@ export const useGithubStore = defineStore('github', () => {
     checkForUpdates,
     retry,
     push,
+    publish,
     defaultMessage,
     restoreSource,
     clearSource,

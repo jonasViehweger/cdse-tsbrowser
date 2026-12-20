@@ -64,6 +64,16 @@ export interface StoredSource extends GithubSource {
   schema?: CampaignParams
 }
 
+/** What the list of recent campaigns shows, and where to continue. */
+export interface CampaignMeta {
+  /** Epoch ms of when it was last worked on. */
+  openedAt: number
+  /** The sample that was open last. */
+  sampleId?: string
+  total: number
+  done: number
+}
+
 /** Full campaign GeoJSON (top-level `campaign` key + features). */
 export interface CampaignGeoJSON {
   type: 'FeatureCollection'

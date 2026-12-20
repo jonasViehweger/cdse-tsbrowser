@@ -1,0 +1,10 @@
+{
+  "name": "Stable or disturbed",
+  "description": "Two flags, with confidence and comment per sample.",
+  "flagLabels": { "0": "Stable", "1": "Disturbance" },
+  "fields": [
+    { "key": "confidence", "label": "Confidence", "type": "select", "options": ["High", "Medium", "Low"], "required": true, "session_persistent": false },
+    { "key": "comment", "label": "Comment", "type": "text", "required": false, "session_persistent": false },
+    { "key": "interpreter", "label": "Interpreter", "type": "text", "required": false, "session_persistent": true }
+  ]
+}

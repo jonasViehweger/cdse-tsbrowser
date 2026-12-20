@@ -1,11 +1,11 @@
 import { toRaw } from 'vue'
-import type { CampaignFeature, CampaignParams, GithubSource, SampleRecord, StoredSource } from '../types/campaign'
+import type { CampaignFeature, CampaignMeta, CampaignParams, GithubSource, SampleRecord, StoredSource } from '../types/campaign'
 
 const DB_NAME = 'cdse-tsbrowser'
-const DB_VERSION = 4  // bumped to add campaign-sources store
+const DB_VERSION = 5  // bumped to add campaign-added and campaign-meta stores
 
 /** One object store per kind of campaign data, each keyed by campaign name. */
-const STORES = ['campaign-features', 'campaign-records', 'campaign-schemas', 'campaign-sources'] as const
+const STORES = ['campaign-features', 'campaign-records', 'campaign-schemas', 'campaign-sources', 'campaign-added', 'campaign-meta'] as const
 type StoreName = typeof STORES[number]
 
 let dbPromise: Promise<IDBDatabase> | null = null
@@ -60,6 +60,31 @@ async function idbKeys(store: StoreName): Promise<string[]> {
   })
 }
 
+/** Run `work` on every store in one transaction, so it happens entirely or not at all. */
+async function idbAll(work: (store: IDBObjectStore) => void): Promise<void> {
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([...STORES], 'readwrite')
+    for (const name of STORES) work(tx.objectStore(name))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
+  })
+}
+
+// ── Whole campaigns ──────────────────────────────────────────────────────────
+
+export const deleteStoredCampaign = (name: string) => idbAll(store => { store.delete(name) })
+
+export const renameStoredCampaign = (from: string, to: string) => idbAll(store => {
+  const req = store.get(from)
+  req.onsuccess = () => {
+    if (req.result === undefined) return
+    store.put(store.name === 'campaign-schemas' ? { ...req.result, name: to } : req.result, to)
+    store.delete(from)
+  }
+})
+
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
 export const saveCampaignSchema = (name: string, params: CampaignParams) => idbPut('campaign-schemas', name, params)
@@ -85,10 +110,31 @@ export async function findCampaignBySource(src: GithubSource): Promise<string | 
   return found?.name ?? null
 }
 
+// ── Meta (for the list of recent campaigns) ──────────────────────────────────
+
+export const loadCampaignMeta = (name: string) => idbGet<CampaignMeta>('campaign-meta', name)
+
+/** Update what is known about a campaign. Values left undefined stay as they are. */
+export async function saveCampaignMeta(name: string, meta: CampaignMeta): Promise<void> {
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('campaign-meta', 'readwrite')
+    const store = tx.objectStore('campaign-meta')
+    const req = store.get(name)
+    req.onsuccess = () => store.put({ ...req.result, ...JSON.parse(JSON.stringify(meta)) }, name)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+}
+
 // ── Features ────────────────────────────────────────────────────────────────
 
 export const saveCampaignFeatures = (name: string, features: CampaignFeature[]) => idbPut('campaign-features', name, features)
 export const loadCampaignFeatures = (name: string) => idbGet<CampaignFeature[]>('campaign-features', name)
+
+/** Points added here that aren't in the campaign's file yet; not part of the features above. */
+export const saveAddedFeatures = (name: string, features: CampaignFeature[]) => idbPut('campaign-added', name, features)
+export const loadAddedFeatures = (name: string) => idbGet<CampaignFeature[]>('campaign-added', name)
 
 // ── Records (labelling results) ──────────────────────────────────────────────
 

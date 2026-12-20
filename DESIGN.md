@@ -67,13 +67,14 @@ Opening one, from a link or in the toolbar, always loads it from GitHub. If that
 
 Loading keeps what was changed here since the last sync, and takes everything else from the file:
 - **Labels**: a local record that still equals the one in the last loaded file was not edited, so the file's wins.
-- **Definition** (form, flags, dates): kept if it differs from the one last seen on GitHub. The GitHub panel points this out, since pushing replaces GitHub's.
+- **Definition** (form, flags, dates): kept if it differs from the one last seen on GitHub. The sync dialog points this out, since pushing replaces GitHub's.
+- **Added points** that aren't in the file yet: kept, unless the file has one at the same coordinate by now. If it uses the same ID for another point, ours gets a new one and its labels move along.
 
 ---
 
 ## Architecture
 
-The app is plugin-based. Each plugin instance occupies its own dockview panel. Plugins read from and write to a shared global state store (Pinia). The layout is managed by dockview and persisted in `localStorage` as a JSON snapshot. Layout presets are defined as JSON files in `src/layout/json/` and selectable from a toolbar dropdown.
+The app is plugin-based. Each plugin instance occupies its own dockview panel. Plugins read from and write to a shared global state store (Pinia). The layout is managed by dockview and persisted in `localStorage` as a JSON snapshot. Layout presets are defined as JSON files in `src/layout/json/` and selectable from a toolbar dropdown. Panels a saved layout has but this version doesn't are dropped when it is restored (`src/layout/migrate.ts`).
 
 ### Global State
 
@@ -96,6 +97,7 @@ sampleMeta:    { [key: string]: unknown }     ← current draft form values for 
 ```
 schema:          CampaignParams | null    ← active schema (from GitHub, IDB or a link)
 features:        CampaignFeature[]        ← all sample points (from IDB)
+added:           CampaignFeature[]        ← those of them that aren't in the campaign's file yet
 sampleRecords:   Record<string, SampleRecord>  ← committed records (from IDB)
 readOnly:        boolean                  ← definition only comes from a link; nothing can be saved
 ```
@@ -139,9 +141,23 @@ The toolbar is intentionally minimal. Coordinates and date range are configured 
 **Contents (left to right):**
 - App title
 - Layout preset selector (dropdown)
-- Campaign selector (dropdown — lists campaigns stored in IDB)
+- **`Campaign`** menu — new, open, recent campaigns, add points, edit, GitHub, download, remove, close; next to it the open campaign's name and whether it is in sync
 - **`+ Add Panel`** dropdown — lists all registered plugins; clicking an entry adds a new panel
 - **`Log in`** button — opens the login dialog; **`Log out`** while logged in (either way), with the account in its tooltip
+
+---
+
+## Start Page and Campaign Dialogs
+
+The start page (`views/HomeView.vue`) shows when the URL names neither a point nor a campaign. It serves both uses: continuing, creating or opening a campaign, and exploring a single point. Leaving it doesn't reload the page, so tokens that are only kept in memory survive; it adds a history entry, so Back returns to it.
+
+Continuing a campaign opens the last sample if it is still to do, otherwise the next one in the queue, otherwise the first one still to do.
+
+Managing campaigns happens in dialogs (`components/campaign/`), which work on the start page as well as over the panels. `stores/ui.ts` says which one is open, and `composables/useCampaignActions.ts` has the actions they share with the menu. All that leave a campaign save the current draft first.
+
+Templates for new campaigns are JSON files in `src/campaigns/templates/`.
+
+Names identify campaigns, so creating or renaming one fails if the name is taken. One synced with GitHub can't be renamed, because its file determines the name. Points can be added but not removed.
 
 ---
 
@@ -240,20 +256,6 @@ The **Save & Next** button saves the current draft (`flags` + `sampleMeta`) to I
 
 ---
 
-### Campaign Admin *(implemented)*
-
-Panel for creating and configuring a labelling campaign schema: name, flag vocabulary, and field definitions. Applying the schema saves it to IDB and sets it as the active campaign.
-
----
-
-### Campaign Upload / Export *(implemented)*
-
-Utility panel for loading and saving campaign data:
-- **Upload GeoJSON** — load a full campaign GeoJSON (with embedded schema) or a minimal point GeoJSON (coordinates + `sample_id`).
-- **Export GeoJSON** — download the current campaign with all committed records.
-
----
-
 ### Labelling Form *(implemented)*
 
 Dynamically generated form rendered from the active schema's `fields`. Displays and edits per-sample draft values (`sampleMeta` + `flags`) for the currently selected coordinate. Fields with `session_persistent: true` are pre-filled from the previous sample's saved value.
@@ -329,7 +331,7 @@ A new campaign can be started from a plain GeoJSON containing only point geometr
 
 ### IDB Storage
 
-Campaign data is stored in IndexedDB across four object stores:
+Campaign data is stored in IndexedDB across six object stores:
 
 | Store | Key | Value |
 |-------|-----|-------|
@@ -337,6 +339,8 @@ Campaign data is stored in IndexedDB across four object stores:
 | `campaign-features` | campaign name | `CampaignFeature[]` |
 | `campaign-records` | campaign name | `Record<sample_id, SampleRecord>` |
 | `campaign-sources` | campaign name | `StoredSource`: GitHub file, when it was last synced, and its definition then |
+| `campaign-added` | campaign name | `CampaignFeature[]`: points added here that aren't in the file yet |
+| `campaign-meta` | campaign name | `CampaignMeta`: when it was last used, the last sample and the progress |
 
 Schema and features are written when a campaign is loaded. For one on GitHub, the features are those of the last synced file, which is how local edits are told apart. Records are written on every Save & Next. Records are never stored in the URL — only the current draft for the selected sample is URL-encoded.
 

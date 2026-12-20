@@ -42,24 +42,6 @@ export const PANEL_PLUGINS: PanelPlugin[] = [
     defaultTitle: 'Campaign Map',
   },
   {
-    id: 'campaignAdminPanel',
-    name: 'Campaign Admin',
-    singleton: true,
-    defaultTitle: 'Campaign Admin',
-  },
-  {
-    id: 'campaignUploadPanel',
-    name: 'Campaign Upload / Export',
-    singleton: true,
-    defaultTitle: 'Upload / Export',
-  },
-  {
-    id: 'campaignGithubPanel',
-    name: 'Campaign GitHub Sync',
-    singleton: true,
-    defaultTitle: 'GitHub',
-  },
-  {
     id: 'labellingFormPanel',
     name: 'Labelling Form',
     singleton: true,
