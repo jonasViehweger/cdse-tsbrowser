@@ -74,7 +74,7 @@ Loading keeps what was changed here since the last sync, and takes everything el
 
 ## Architecture
 
-The app is plugin-based. Each plugin instance occupies its own dockview panel. Plugins read from and write to a shared global state store (Pinia). The layout is managed by dockview and persisted in `localStorage` as a JSON snapshot. Layout presets are defined as JSON files in `src/layout/json/` and selectable from a toolbar dropdown. Panels a saved layout has but this version doesn't are dropped when it is restored (`src/layout/migrate.ts`).
+The app is plugin-based. Each plugin instance occupies its own dockview panel. Plugins read from and write to a shared global state store (Pinia). The layout is managed by dockview and persisted in `localStorage` as a JSON snapshot. Layout presets are defined as JSON files in `src/layout/json/` and selectable from the `Layout` menu. Panels a saved layout has but this version doesn't are dropped when it is restored (`src/layout/migrate.ts`).
 
 ### Global State
 
@@ -139,10 +139,13 @@ Credentials are never serialised into the URL. All CDSE Sentinel Hub and Esri Wa
 The toolbar is intentionally minimal. Coordinates and date range are configured via the URL rather than UI inputs.
 
 **Contents (left to right):**
-- App title
-- Layout preset selector (dropdown)
-- **`Campaign`** menu — new, open, recent campaigns, add points, edit, GitHub, download, remove, close; next to it the open campaign's name and whether it is in sync
-- **`+ Add Panel`** dropdown — lists all registered plugins; clicking an entry adds a new panel
+- App title, linking back to the start page
+- A menu bar in the style of desktop programs (`components/ToolbarMenu.vue`): once one menu is open, pointing at the other opens it instead; arrow keys move between entries and menus, Esc closes.
+  - **`Campaign`** — new, open, recent campaigns, add points, edit, GitHub, download, remove, close
+  - **`Layout`** — the presets and saved layouts (the one last applied is checked), save the current layout under a name (an existing name is replaced), delete the saved one in use, and add a panel of any registered plugin
+  - **`View`** — theme: same as the system, light or dark
+  - **`Help`** — keyboard shortcuts (also `?`), start page
+- The open campaign's name and whether it is in sync
 - **`Log in`** button — opens the login dialog; **`Log out`** while logged in (either way), with the account in its tooltip
 
 ---
@@ -168,7 +171,7 @@ Plugins are registered in `src/plugins/registry.ts`. Each entry describes a pane
 ```ts
 interface PanelPlugin {
   id: string          // Vue component name, e.g. 'timeSeriesPanel'
-  name: string        // display name shown in the "Add Panel" menu
+  name: string        // display name shown under Layout ▸ Add panel
   singleton: boolean  // if true, only one instance may be open at a time
   defaultTitle: string
   defaultParams?: Record<string, unknown>
@@ -348,4 +351,4 @@ Schema and features are written when a campaign is loaded. For one on GitHub, th
 
 ## Layout Presets
 
-Layout presets are JSON files in `src/layout/json/`. Each file is a raw dockview `toJSON()` snapshot with an optional top-level `"name"` field. The file `default.json` is used as the fallback layout. Additional presets appear in the toolbar dropdown. Users can save a layout by exporting from the browser console (`copy(JSON.stringify(window.__dockview.toJSON(), null, 2))`) and adding the file to the directory.
+Layout presets are JSON files in `src/layout/json/`. Each file is a raw dockview `toJSON()` snapshot with an optional top-level `"name"` field. The file `default.json` is used as the fallback layout. Additional presets appear in the `Layout` menu. Users can save a layout by exporting from the browser console (`copy(JSON.stringify(window.__dockview.toJSON(), null, 2))`) and adding the file to the directory.

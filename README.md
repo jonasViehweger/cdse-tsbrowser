@@ -258,7 +258,7 @@ Once all edits are done, the interpreter can click `Save & Next` to navigate to 
 
 ### Labelling Keyboard shortcuts
 
-To make the labelling faster, some keyboard shortcuts are defined. You can see the available keyboard shortcuts by clicking the `?` at the top toolbar.
+To make the labelling faster, some keyboard shortcuts are defined. You can see the available keyboard shortcuts with `Help ▸ Keyboard shortcuts` in the toolbar, or by pressing `?`.
 
 To assign a flag using keyboard shortcuts, you can navigate through the time-series with the arrow keys, once you have selected a timestamp which needs to be labelled, hit `f` to highlight the flag selection, use your keyboard to type the appropriate code and hit enter. Once everything is set you can hit `n` to go to the next sample.
 
@@ -268,7 +268,7 @@ To assign a flag using keyboard shortcuts, you can navigate through the time-ser
 
 All of the layout can be modified. It is a plug-in based system using dockview. This means, that all panels can be adjusted as needed and additional plug-ins can be added (if for example three maps or time-series with different indices are necessary). Individual panels can also be undocked into external windows, however this might be buggy for some plug-ins.
 
-Once happy with the layout, it can be permanently saved using the `Save...` button in the top toolbar.
+Panels are added with `Layout ▸ Add panel`. Once happy with the layout, it can be permanently saved with `Layout ▸ Save layout as…`, and later chosen again from the `Layout` menu.
 
 ### Campaign templates
 

@@ -5,65 +5,29 @@
       <span class="toolbar-title">CDSE TS Browser</span>
     </a>
 
-    <!-- Layout preset selector + save/delete -->
-    <div class="layout-controls">
-      <span class="layout-label">Layout:</span>
-      <select class="layout-select" :value="layoutStore.currentPresetId ?? ''" @change="onPresetChange">
-        <option v-if="layoutStore.currentPresetId === null" value="" disabled>Layout</option>
-        <optgroup label="Presets">
-          <option v-for="preset in LAYOUT_PRESETS" :key="preset.id" :value="preset.id">
-            {{ preset.name }}
-          </option>
-        </optgroup>
-        <optgroup v-if="layoutStore.userLayouts.length" label="Saved">
-          <option v-for="layout in layoutStore.userLayouts" :key="layout.id" :value="layout.id">
-            {{ layout.name }}
-          </option>
-        </optgroup>
-      </select>
-
-      <!-- Inline save UI -->
-      <template v-if="saving">
-        <input
-          ref="saveInputRef"
-          v-model="saveName"
-          type="text"
-          class="save-input"
-          placeholder="Layout name…"
-          @keydown.enter="confirmSave"
-          @keydown.escape="saving = false"
-        />
-        <button class="layout-btn" :disabled="!saveName.trim()" @click="confirmSave">Save</button>
-        <button class="layout-btn" @click="saving = false">Cancel</button>
-      </template>
-      <template v-else>
-        <button class="layout-btn" title="Save current layout…" @click="startSave">Save…</button>
+    <nav class="menubar" aria-label="Menu">
+      <CampaignMenu />
+      <LayoutMenu />
+      <ToolbarMenu label="View">
+        <div class="menu-heading">Theme</div>
         <button
-          v-if="layoutStore.isUserLayout(layoutStore.currentPresetId)"
-          class="layout-btn layout-btn-danger"
-          title="Delete this saved layout"
-          @click="deleteCurrentLayout"
-        >Delete</button>
-      </template>
-    </div>
+          v-for="t in THEMES"
+          :key="t.value"
+          role="menuitemradio"
+          :aria-checked="appStore.theme === t.value"
+          @click="appStore.setTheme(t.value)"
+        >{{ t.label }}</button>
+      </ToolbarMenu>
+      <ToolbarMenu label="Help">
+        <button role="menuitem" @click="$emit('openShortcuts')">Keyboard shortcuts<kbd>?</kbd></button>
+        <hr />
+        <button role="menuitem" @click="goHome">Start page</button>
+      </ToolbarMenu>
+    </nav>
 
-    <CampaignMenu />
-
-    <ToolbarMenu label="+ Add Panel">
-      <button
-        v-for="plugin in PANEL_PLUGINS"
-        :key="plugin.id"
-        :disabled="isDisabled(plugin)"
-        :title="isDisabled(plugin) ? 'Already open' : ''"
-        @click="addPanel(plugin)"
-      >{{ plugin.name }}</button>
-    </ToolbarMenu>
+    <CampaignStatus />
 
     <div class="toolbar-right">
-      <button class="theme-btn" :title="`Theme: ${appStore.theme} — click to cycle`" @click="appStore.toggleTheme()">
-        {{ appStore.theme === 'system' ? 'Auto' : appStore.theme === 'dark' ? 'Dark' : 'Light' }}
-      </button>
-      <button class="help-btn" title="Keyboard shortcuts (?)" @click="$emit('openShortcuts')">?</button>
       <button v-if="authStore.hasLogin" class="connect-btn" :title="authTitle" @click="disconnect()">Log out</button>
       <button v-else class="connect-btn" title="Log in to CDSE" @click="$emit('openSettings')">Log in</button>
     </div>
@@ -71,23 +35,27 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick } from 'vue'
+import { computed } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { disconnect } from '../services/auth'
 import { useAppStore } from '../stores/app'
-import { useLayoutStore } from '../stores/layout'
 import { useCampaignStore } from '../stores/campaign'
 import { useCampaignActions } from '../composables/useCampaignActions'
-import { PANEL_PLUGINS, type PanelPlugin } from '../plugins/registry'
-import { LAYOUT_PRESETS } from '../layout/presets'
-import ToolbarMenu from './ToolbarMenu.vue'
 import CampaignMenu from './campaign/CampaignMenu.vue'
+import CampaignStatus from './campaign/CampaignStatus.vue'
+import LayoutMenu from './LayoutMenu.vue'
+import ToolbarMenu from './ToolbarMenu.vue'
 
 defineEmits<{ openSettings: []; openShortcuts: [] }>()
 
 const appStore = useAppStore()
+
+const THEMES = [
+  { value: 'system', label: 'Same as the system' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+] as const
 const authStore = useAuthStore()
-const layoutStore = useLayoutStore()
 const campaignStore = useCampaignStore()
 const { keepDraft } = useCampaignActions()
 
@@ -97,67 +65,11 @@ const homeUrl = import.meta.env.BASE_URL
 
 async function goHome(e: MouseEvent) {
   // Opening it in another tab leaves this one as it is.
-  if (e.ctrlKey || e.metaKey || e.shiftKey) return
+  if (e.currentTarget instanceof HTMLAnchorElement && (e.ctrlKey || e.metaKey || e.shiftKey)) return
   e.preventDefault()
   if (!keepDraft()) return
   await campaignStore.flush()
   window.location.href = homeUrl
-}
-
-const saving = ref(false)
-const saveName = ref('')
-const saveInputRef = ref<HTMLInputElement | null>(null)
-
-function isDisabled(plugin: PanelPlugin): boolean {
-  if (!plugin.singleton) return false
-  return layoutStore.api?.getPanel(plugin.id) != null
-}
-
-function onPresetChange(e: Event) {
-  layoutStore.applyPresetById((e.target as HTMLSelectElement).value)
-}
-
-async function startSave() {
-  saveName.value = ''
-  saving.value = true
-  await nextTick()
-  saveInputRef.value?.focus()
-}
-
-function confirmSave() {
-  if (!saveName.value.trim()) return
-  layoutStore.saveAsUserLayout(saveName.value.trim())
-  saving.value = false
-  saveName.value = ''
-}
-
-function deleteCurrentLayout() {
-  const id = layoutStore.currentPresetId
-  if (id) layoutStore.deleteUserLayout(id)
-}
-
-/**
- * First `<plugin>-<n>` id not in use. A counter would restart at 1 on every
- * load while the restored layout may already hold `mapPanel-1`.
- */
-function freePanelId(pluginId: string, api: NonNullable<typeof layoutStore.api>): string {
-  for (let n = 1; ; n++) {
-    const id = `${pluginId}-${n}`
-    if (!api.getPanel(id)) return id
-  }
-}
-
-function addPanel(plugin: PanelPlugin) {
-  const api = layoutStore.api
-  if (!api) return
-
-  const id = plugin.singleton ? plugin.id : freePanelId(plugin.id, api)
-  api.addPanel({
-    id,
-    component: plugin.id,
-    title: plugin.defaultTitle,
-    params: plugin.defaultParams,
-  })
 }
 
 const authTitle = computed(() => {
@@ -171,9 +83,9 @@ const authTitle = computed(() => {
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 12px;
-  height: 40px;
+  gap: 10px;
+  padding: 0 10px;
+  height: 36px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -194,7 +106,8 @@ const authTitle = computed(() => {
 .toolbar-home {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  margin-right: 4px;
   text-decoration: none;
   border-radius: 4px;
   transition: opacity 0.1s;
@@ -222,69 +135,10 @@ const authTitle = computed(() => {
   color: var(--accent);
 }
 
-.layout-controls {
+.menubar {
   display: flex;
   align-items: center;
-  gap: 4px;
-}
-
-.layout-label {
-  color: var(--text-muted);
-  font-size: 0.78rem;
-  white-space: nowrap;
-}
-
-.layout-select {
-  background: var(--bg-input);
-  border: 1px solid var(--border-mid);
-  border-radius: 4px;
-  color: var(--text);
-  font-size: 0.82rem;
-  padding: 4px 6px;
-}
-
-.save-input {
-  background: var(--bg-input);
-  border: 1px solid var(--border-mid);
-  border-radius: 4px;
-  color: var(--text);
-  font-size: 0.82rem;
-  padding: 4px 8px;
-  width: 130px;
-}
-
-.save-input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.layout-btn {
-  background: var(--bg-input);
-  border: 1px solid var(--border-mid);
-  border-radius: 4px;
-  color: var(--text);
-  cursor: pointer;
-  font-size: 0.78rem;
-  padding: 3px 8px;
-  white-space: nowrap;
-}
-
-.layout-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.layout-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.layout-btn-danger {
-  border-color: var(--red);
-  color: var(--red);
-}
-
-.layout-btn-danger:hover {
-  background: color-mix(in srgb, var(--red) 12%, transparent) !important;
+  gap: 2px;
 }
 
 .toolbar-right {
@@ -306,42 +160,5 @@ const authTitle = computed(() => {
 
 .connect-btn:hover {
   background: var(--bg-hover);
-}
-
-.theme-btn {
-  background: transparent;
-  border: 1px solid var(--border-mid);
-  border-radius: 4px;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: 0.75rem;
-  padding: 3px 7px;
-}
-
-.theme-btn:hover {
-  color: var(--text);
-  border-color: var(--text);
-}
-
-.help-btn {
-  background: transparent;
-  border: 1px solid var(--border-mid);
-  border-radius: 50%;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: 0.82rem;
-  font-weight: 600;
-  width: 22px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  flex-shrink: 0;
-}
-
-.help-btn:hover {
-  color: var(--text);
-  border-color: var(--text);
 }
 </style>

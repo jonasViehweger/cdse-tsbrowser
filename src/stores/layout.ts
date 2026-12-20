@@ -65,13 +65,22 @@ export const useLayoutStore = defineStore('layout', () => {
     } catch { /* quota */ }
   }
 
+  /** Save the current arrangement; one of the same name is replaced. */
   function saveAsUserLayout(name: string) {
     if (!api.value) return
     const snapshot = api.value.toJSON()
-    const id = `user-${Date.now()}`
-    userLayouts.value.push({ id, name, snapshot })
+    const existing = findUserLayout(name)
+    const id = existing?.id ?? `user-${Date.now()}`
+    userLayouts.value = existing
+      ? userLayouts.value.map(l => l.id === id ? { id, name, snapshot } : l)
+      : [...userLayouts.value, { id, name, snapshot }]
     currentPresetId.value = id
     _saveUserLayouts()
+  }
+
+  function findUserLayout(name: string): UserLayout | undefined {
+    const wanted = name.trim().toLowerCase()
+    return userLayouts.value.find(l => l.name.trim().toLowerCase() === wanted)
   }
 
   function deleteUserLayout(id: string) {
@@ -128,6 +137,7 @@ export const useLayoutStore = defineStore('layout', () => {
     applyPresetById,
     applyDefault,
     saveAsUserLayout,
+    findUserLayout,
     deleteUserLayout,
     applyUserLayout,
     saveLayout,

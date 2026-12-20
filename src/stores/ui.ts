@@ -10,6 +10,8 @@ export const useUiStore = defineStore('ui', () => {
   const dialog = ref<CampaignDialog | null>(null)
   /** Points the dialog starts out with. */
   const initialPoints = shallowRef<PointCandidate[]>([])
+  /** Why the last action chosen from the Campaign menu failed. */
+  const menuError = ref('')
 
   function openDialog(next: CampaignDialog, points: PointCandidate[] = []) {
     initialPoints.value = points
@@ -29,5 +31,5 @@ export const useUiStore = defineStore('ui', () => {
     showHome.value = false
   }
 
-  return { showHome, dialog, initialPoints, openDialog, closeDialog, leaveHome }
+  return { showHome, dialog, initialPoints, menuError, openDialog, closeDialog, leaveHome }
 })

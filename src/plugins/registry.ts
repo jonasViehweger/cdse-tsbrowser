@@ -1,7 +1,7 @@
 export interface PanelPlugin {
   /** Vue component name registered via app.component() */
   id: string
-  /** Display name shown in the "Add Panel" menu */
+  /** Display name shown under Layout ▸ Add panel */
   name: string
   /** If true, only one instance may be open at a time (uses id as panel id) */
   singleton: boolean
