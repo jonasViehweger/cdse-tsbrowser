@@ -292,6 +292,8 @@ There are two ways to deploy:
 
 Which one you get is decided by `VITE_AUTH_PROXY` at build time (set in `.env.development` and `.env.cloudflare`). `npm run dev` runs the proxy locally; `npm run dev:static` runs without it.
 
+The same Worker can also offer **"Log in with GitHub"** for campaigns stored on GitHub ([worker/github-auth.ts](worker/github-auth.ts), enabled by `VITE_GITHUB_AUTH`). It needs a GitHub App of your own: repository permissions *Contents: read and write* only, webhooks off, "Expire user authorization tokens" and "Request user authorization (OAuth) during installation" on, and `https://<your-site>/gh-auth/callback` as callback URL. Put its client ID and slug into `GITHUB_CLIENT_ID` and `GITHUB_APP_SLUG` in [wrangler.jsonc](wrangler.jsonc), and its client secret in with `npx wrangler secret put GITHUB_CLIENT_SECRET`. For `npm run dev`, use a separate app with `http://localhost:5173/gh-auth/callback` and put all three into `.dev.vars` (see [.dev.vars.example](.dev.vars.example)). Without an app, and on static deployments, campaigns can still be pushed with a fine-grained personal access token.
+
 ## Roadmap
 
 - Add support for arbitrary data sources available on CDSE (Sentinel-1, Sentinel-3, Landsat, etc.)

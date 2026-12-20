@@ -5,17 +5,24 @@
   "observability": {
     "enabled": true
   },
-  // CDSE login proxy. Only /cdse-auth/* runs the Worker; everything else is served as static
-  // assets (free, no Worker invocation). Build with `npm run build:cf` (or `npm run deploy`).
+  // CDSE and GitHub login proxies. Only /cdse-auth/* and /gh-auth/* run the Worker; everything else
+  // is served as static assets (free, no Worker invocation). Build with `npm run build:cf` (or
+  // `npm run deploy`).
   "main": "./worker/auth-proxy.ts",
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/cdse-auth/*"]
+    "run_worker_first": ["/cdse-auth/*", "/gh-auth/*"]
   },
   "vars": {
     // Extra origins allowed to call the proxy (comma-separated). The site's own origin always is.
-    "ALLOWED_ORIGINS": ""
+    "ALLOWED_ORIGINS": "",
+    // GitHub App for "Log in with GitHub" (worker/github-auth.ts). Empty = not offered; the page
+    // then only takes personal access tokens. The client secret is a secret, not a var:
+    //   npx wrangler secret put GITHUB_CLIENT_SECRET
+    // Local dev takes all three from .dev.vars instead (see .dev.vars.example).
+    "GITHUB_CLIENT_ID": "",
+    "GITHUB_APP_SLUG": ""
   },
   "compatibility_flags": [
     "nodejs_compat"

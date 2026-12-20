@@ -59,7 +59,8 @@ async function init() {
   const campaignStore = useCampaignStore()
   const githubStore = useGithubStore()
 
-  githubStore.init()
+  // `gh_auth` is set when a GitHub login without popup came back with a problem.
+  await githubStore.init(takeLoginResult())
 
   // Links to a campaign on GitHub only point to it; others (and older ones)
   // carry its definition.
@@ -83,6 +84,16 @@ async function init() {
 
   ignoreStrayFileDrops()
   app.mount('#app')
+}
+
+/** Read the `gh_auth` parameter and drop it from the address, so a reload doesn't repeat it. */
+function takeLoginResult(): string | null {
+  const url = new URL(window.location.href)
+  const result = url.searchParams.get('gh_auth')
+  if (result === null) return null
+  url.searchParams.delete('gh_auth')
+  history.replaceState(null, '', url)
+  return result
 }
 
 init()

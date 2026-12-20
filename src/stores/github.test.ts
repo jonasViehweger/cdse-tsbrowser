@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { createPinia, setActivePinia, disposePinia, type Pinia } from 'pinia'
 import type { CampaignFeature, CampaignGeoJSON, CampaignParams, GithubSource } from '../types/campaign'
-import { fetchCampaignFile, putCampaignFile, GithubError } from '../services/githubApi'
+import { fetchCampaignFile, putCampaignFile, fetchLogin, GithubError } from '../services/githubApi'
+import { fetchGithubToken, hasGithubSession, logoutGithub, GithubLoginError } from '../services/githubLogin'
 import { idb, clearIdb } from '../test/fakeCampaignIdb'
 import { useAppStore } from './app'
 import { useCampaignStore } from './campaign'
@@ -15,6 +16,13 @@ vi.mock('../services/githubApi', async importOriginal => ({
   ...await importOriginal<typeof import('../services/githubApi')>(),
   fetchCampaignFile: vi.fn(),
   putCampaignFile: vi.fn(),
+  fetchLogin: vi.fn(),
+}))
+vi.mock('../services/githubLogin', async importOriginal => ({
+  ...await importOriginal<typeof import('../services/githubLogin')>(),
+  fetchGithubToken: vi.fn(),
+  hasGithubSession: vi.fn(() => false),
+  logoutGithub: vi.fn(async () => {}),
 }))
 
 const SRC: GithubSource = { owner: 'o', repo: 'r', path: 'a.geojson' }
@@ -442,5 +450,66 @@ describe('names', () => {
     expect(campaign.schema?.name).toBe('C')
     expect(campaign.features).toHaveLength(1)
     expect(campaign.getSampleRecord('1')).toEqual({ kind: 'x' })
+  })
+})
+
+describe('logging in with the GitHub App', () => {
+  beforeEach(() => {
+    vi.mocked(fetchLogin).mockReset().mockResolvedValue('me')
+    vi.mocked(fetchGithubToken).mockReset()
+    vi.mocked(hasGithubSession).mockReset().mockReturnValue(true)
+    vi.mocked(logoutGithub).mockClear()
+  })
+
+  it('resumes the session at startup and uses its token for GitHub', async () => {
+    vi.mocked(fetchGithubToken).mockResolvedValue({ access_token: 'ghu_1', expires_in: 28800 })
+    onGithub(file({ 1: {} }))
+    const { github } = newPage()
+    await github.init()
+    expect(github.isApp).toBe(true)
+    await github.openLink(SRC)
+    expect(vi.mocked(fetchCampaignFile).mock.lastCall![1]).toBe('ghu_1')
+    await settle()
+    expect(github.login).toBe('me')
+  })
+
+  it('renews the token shortly before it expires', async () => {
+    vi.mocked(fetchGithubToken)
+      .mockResolvedValueOnce({ access_token: 'ghu_1', expires_in: 30 })
+      .mockResolvedValueOnce({ access_token: 'ghu_2', expires_in: 28800 })
+    const { github } = newPage()
+    await github.init()
+    await expect(github.accessToken()).resolves.toBe('ghu_2')
+    await expect(github.accessToken()).resolves.toBe('ghu_2')
+    expect(fetchGithubToken).toHaveBeenCalledTimes(2)
+  })
+
+  it('logs out when the session is gone, and says so', async () => {
+    vi.mocked(fetchGithubToken)
+      .mockResolvedValueOnce({ access_token: 'ghu_1', expires_in: 30 })
+      .mockRejectedValueOnce(new GithubLoginError('expired', 'no_session'))
+    const { github } = newPage()
+    await github.init()
+    await expect(github.accessToken()).resolves.toBeUndefined()
+    expect(github.isApp).toBe(false)
+    expect(github.loginError).toMatch(/expired/)
+  })
+
+  it('falls back to anonymous when the session cookie is stale', async () => {
+    vi.mocked(fetchGithubToken).mockRejectedValue(new GithubLoginError('expired', 'no_session'))
+    const { github } = newPage()
+    await github.init()
+    expect(github.token).toBe('')
+    expect(github.authKind).toBeNull()
+  })
+
+  it('ends the app session when switching to a personal access token', async () => {
+    vi.mocked(fetchGithubToken).mockResolvedValue({ access_token: 'ghu_1', expires_in: 28800 })
+    const { github } = newPage()
+    await github.init()
+    await github.connect('github_pat_x', false)
+    expect(logoutGithub).toHaveBeenCalled()
+    expect(github.authKind).toBe('pat')
+    await expect(github.accessToken()).resolves.toBe('github_pat_x')
   })
 })

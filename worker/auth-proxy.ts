@@ -17,7 +17,11 @@
 //   /cdse-auth/token    poll with device_code + verifier  -> access token; sets the cookies
 //   /cdse-auth/refresh  new access token from the cookie  -> access token; rotates the cookie
 //   /cdse-auth/logout   end the CDSE session, clear the cookies
-// Everything outside /cdse-auth/ is the static site (run_worker_first in wrangler.jsonc).
+// /gh-auth/* is the GitHub App login (github-auth.ts). Everything else is the static site
+// (run_worker_first in wrangler.jsonc).
+
+import { json, readCookie, originAllowed } from './http'
+import { GH_PREFIX, handleGithubAuth, type GithubEnv } from './github-auth'
 
 const KEYCLOAK = 'https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect'
 const DEVICE_URL = `${KEYCLOAK}/auth/device`
@@ -32,7 +36,7 @@ const MAX_BODY = 16 * 1024
 // Offline refresh tokens report refresh_expires_in = 0 (no expiry): keep the cookie this long.
 const DEFAULT_SESSION_S = 30 * 24 * 3600
 
-export interface Env {
+export interface Env extends GithubEnv {
   ASSETS?: { fetch(request: Request): Promise<Response> }
   /** Comma-separated extra origins allowed to call the proxy; the site's own origin always is. */
   ALLOWED_ORIGINS?: string
@@ -40,20 +44,6 @@ export interface Env {
 }
 
 type KcBody = Record<string, unknown> & { error?: string }
-
-const json = (status: number, body: unknown, cookies: string[] = []): Response => {
-  const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-  for (const c of cookies) headers.append('Set-Cookie', c)
-  return new Response(body == null ? null : JSON.stringify(body), { status, headers })
-}
-
-function readCookie(request: Request, name: string): string | null {
-  for (const part of (request.headers.get('Cookie') ?? '').split(';')) {
-    const i = part.indexOf('=')
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim()
-  }
-  return null
-}
 
 /** Cookie names and attributes; `__Secure-` and `Secure` need https (not plain-http dev). */
 function cookieJar(url: URL) {
@@ -97,15 +87,13 @@ function tokenReply({ status, body }: { status: number; body: KcBody }, jar: Ret
 export default {
   async fetch(request: Request, env: Env = {}): Promise<Response> {
     const url = new URL(request.url)
+    if (url.pathname.startsWith(GH_PREFIX)) return handleGithubAuth(request, env)
     if (!url.pathname.startsWith(PREFIX)) {
       return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 })
     }
-    // Browsers send Origin on every POST; requiring a known one blocks other sites (CSRF) and
-    // casual reuse of the proxy. (A non-browser caller can fake it, but gains nothing it
-    // couldn't get from CDSE directly.)
-    const origin = request.headers.get('Origin')
-    const allowed = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean)
-    if (!origin || (origin !== url.origin && !allowed.includes(origin))) return json(403, { error: 'origin_not_allowed' })
+    // (A non-browser caller can fake the Origin, but gains nothing it couldn't get from CDSE
+    // directly.)
+    if (!originAllowed(request, env.ALLOWED_ORIGINS)) return json(403, { error: 'origin_not_allowed' })
     if (request.method !== 'POST') return json(405, { error: 'method_not_allowed' })
     if (!(request.headers.get('Content-Type') ?? '').startsWith('application/x-www-form-urlencoded')) {
       return json(415, { error: 'form_body_required' })

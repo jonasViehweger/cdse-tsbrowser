@@ -8,6 +8,10 @@ import { useCampaignStore, sameDefinition } from './campaign'
 import { useAppStore } from './app'
 import { useLabellingStore } from './labelling'
 import { errorMessage } from '../utils/error'
+import {
+  githubLoginAvailable, hasGithubSession, fetchGithubToken, logoutGithub, githubPopup, loginResultMessage,
+  GithubLoginError, type GithubToken,
+} from '../services/githubLogin'
 
 /** Why what is open may not be what's on GitHub. */
 export interface LoadFailure {
@@ -24,8 +28,27 @@ export interface LoadFailure {
 const STORAGE_KEY = 'github-token'
 
 export const useGithubStore = defineStore('github', () => {
-  /** Fine-grained PAT. Empty string = anonymous (public repos, read-only). */
+  /**
+   * Bearer token for GitHub: the app's user token after "Log in with GitHub", or a
+   * fine-grained PAT. Empty string = anonymous (public repos, read-only). Requests
+   * should go through {@link accessToken}, which renews the app's token in time.
+   */
   const token = ref('')
+
+  /** Where `token` came from. */
+  const authKind = ref<'app' | 'pat' | null>(null)
+
+  /** When the app's token expires (ms since epoch); 0 = it doesn't. */
+  let tokenExpiresAt = 0
+
+  /** Set while a login or install popup is open. */
+  const loggingIn = ref(false)
+
+  /** Why the last login didn't work, or a note about it (e.g. an install awaiting approval). */
+  const loginError = ref<string | null>(null)
+
+  /** Bumped whenever the repositories the app can reach may have changed. */
+  const accessVersion = ref(0)
 
   /** Account the token belongs to, once verified. */
   const login = ref<string | null>(null)
@@ -62,6 +85,8 @@ export const useGithubStore = defineStore('github', () => {
   const appStore = useAppStore()
 
   const isConnected = computed(() => login.value !== null)
+  /** Logged in through the GitHub App (rather than with a PAT). */
+  const isApp = computed(() => authKind.value === 'app')
   const isBusy = computed(() => status.value !== 'idle')
 
   /** True only when the pointer belongs to the campaign that's actually open. */
@@ -105,32 +130,130 @@ export const useGithubStore = defineStore('github', () => {
     try { return localStorage.getItem(STORAGE_KEY) !== null } catch { return false }
   }
 
-  /** Verify a token and remember the account it belongs to. */
+  /** Verify a PAT and remember the account it belongs to. */
   async function connect(newToken: string, remember: boolean): Promise<void> {
     error.value = null
     const verified = await fetchLogin(newToken).catch((e: unknown) => {
       error.value = errorMessage(e)
       throw e
     })
+    if (authKind.value === 'app') void logoutGithub()
     token.value = newToken
+    authKind.value = 'pat'
     login.value = verified
+    loginError.value = null
     if (remember) savePersisted()
     else clearPersisted()
   }
 
   function disconnect() {
+    if (authKind.value === 'app') void logoutGithub()
     token.value = ''
+    authKind.value = null
+    tokenExpiresAt = 0
     login.value = null
     clearPersisted()
   }
 
+  // ── GitHub App login ───────────────────────────────────────────────────────
+
+  function applyAppToken(t: GithubToken) {
+    token.value = t.access_token
+    authKind.value = 'app'
+    tokenExpiresAt = t.expires_in != null ? Date.now() + t.expires_in * 1000 : 0
+  }
+
+  /** The session ended on the server side (expired, or revoked on GitHub). */
+  function appSessionEnded() {
+    token.value = ''
+    authKind.value = null
+    tokenExpiresAt = 0
+    login.value = null
+    loginError.value = loginResultMessage('no_session')
+  }
+
+  let renewing: Promise<void> | null = null
+
+  function renewAppToken(): Promise<void> {
+    renewing ??= fetchGithubToken()
+      .then(applyAppToken)
+      .catch((e: unknown) => {
+        if (e instanceof GithubLoginError && e.code === 'no_session') appSessionEnded()
+        throw e
+      })
+      .finally(() => { renewing = null })
+    return renewing
+  }
+
   /**
-   * Restore a persisted token at startup. The token is usable immediately;
-   * verification runs in the background so a stale one never delays mount —
-   * it just leaves the account unshown and fails at the first real request.
+   * The token to send to GitHub, or undefined when anonymous. The app's token is
+   * renewed shortly before it expires; if that fails for now, the old one goes and
+   * GitHub's answer tells.
    */
-  function init(): void {
+  async function accessToken(): Promise<string | undefined> {
+    if (authKind.value === 'app' && tokenExpiresAt && Date.now() > tokenExpiresAt - 60_000) {
+      await renewAppToken().catch(() => {})
+    }
+    return token.value || undefined
+  }
+
+  let popupAbort: AbortController | null = null
+
+  async function runPopup(kind: 'login' | 'install'): Promise<boolean> {
+    popupAbort?.abort()
+    const abort = popupAbort = new AbortController()
+    loggingIn.value = true
+    loginError.value = null
+    try {
+      await githubPopup(kind, abort.signal)
+      await renewAppToken()
+      clearPersisted()
+      login.value = await fetchLogin(token.value)
+      accessVersion.value++
+      return true
+    } catch (e) {
+      if (!(e instanceof GithubLoginError && e.code === 'cancelled')) loginError.value = errorMessage(e)
+      return false
+    } finally {
+      if (popupAbort === abort) {
+        popupAbort = null
+        loggingIn.value = false
+      }
+    }
+  }
+
+  /** "Log in with GitHub", in a popup. Resolves to whether it worked; `loginError` says why not. */
+  const loginWithGithub = () => runPopup('login')
+
+  /** Let the user grant the app more repositories (or accounts), then log in again. */
+  const grantAccess = () => runPopup('install')
+
+  function cancelLogin() {
+    popupAbort?.abort()
+  }
+
+  /**
+   * Restore a login at startup: the app's session if there is one, else a
+   * persisted PAT. `loginResult` is the `gh_auth` code a login that went through
+   * the whole page (no popup) came back with.
+   *
+   * Only getting the token is awaited, so a campaign link can use it right away;
+   * the account name follows in the background, so a stale PAT never delays mount
+   * — it just leaves the account unshown and fails at the first real request.
+   */
+  async function init(loginResult?: string | null): Promise<void> {
+    if (loginResult) loginError.value = loginResultMessage(loginResult)
+    if (hasGithubSession()) {
+      try {
+        applyAppToken(await fetchGithubToken())
+        fetchLogin(token.value).then(l => { login.value = l }).catch(() => {})
+        return
+      } catch (e) {
+        if (e instanceof GithubLoginError && e.code === 'no_session') loginError.value = loginResultMessage('no_session')
+      }
+    }
     if (!loadPersisted()) return
+    authKind.value = 'pat'
     fetchLogin(token.value)
       .then(l => { login.value = l })
       .catch(() => { login.value = null })
@@ -216,7 +339,7 @@ export const useGithubStore = defineStore('github', () => {
   async function pull(src: GithubSource, opts?: { prefer?: 'local' | 'remote' }): Promise<boolean> {
     const op = beginOp('pulling')
     try {
-      const { text, sha } = await fetchCampaignFile(src, token.value || undefined)
+      const { text, sha } = await fetchCampaignFile(src, await accessToken())
       if (op !== currentOp) return false
       const geojson = parseCampaign(text, src.path)
       const fileSchema: CampaignParams = geojson.campaign
@@ -340,7 +463,7 @@ export const useGithubStore = defineStore('github', () => {
   }
 
   async function commit(src: GithubSource, message: string | undefined, isNew = false): Promise<void> {
-    if (!token.value) throw new Error('Connect a GitHub token to push.')
+    if (!token.value) throw new Error('Log in to GitHub to push.')
     if (!campaignStore.schema || campaignStore.readOnly) throw new Error('No campaign to push.')
 
     const op = beginOp('pushing')
@@ -354,10 +477,11 @@ export const useGithubStore = defineStore('github', () => {
       const text = stringifyCampaign(geojson)
       const pushed = JSON.parse(text) as CampaignGeoJSON
 
-      if (isNew && await fileExists(src)) {
+      const bearer = await accessToken() ?? ''
+      if (isNew && await fileExists(src, bearer)) {
         throw new GithubError(`${src.path} already exists there. Choose another name, or open that file instead.`, 'other')
       }
-      const sha = await putCampaignFile(src, text, subject, token.value)
+      const sha = await putCampaignFile(src, text, subject, bearer)
 
       await campaignStore.markPushed(pushed)
       if (op === currentOp) setSource({ ...src, sha }, pushedSchema.name, pushedRevision, pushedSchema)
@@ -374,9 +498,9 @@ export const useGithubStore = defineStore('github', () => {
     }
   }
 
-  async function fileExists(src: GithubSource): Promise<boolean> {
+  async function fileExists(src: GithubSource, bearer: string): Promise<boolean> {
     try {
-      await fetchCampaignFile(src, token.value)
+      await fetchCampaignFile(src, bearer)
       return true
     } catch (e) {
       if (e instanceof GithubError && e.kind === 'notfound') return false
@@ -451,13 +575,19 @@ export const useGithubStore = defineStore('github', () => {
 
   return {
     token,
+    authKind,
     login,
+    loggingIn,
+    loginError,
+    accessVersion,
+    loginAvailable: githubLoginAvailable,
     source,
     sourceCampaign,
     status,
     error,
     lastSyncedAt,
     isConnected,
+    isApp,
     hasSource,
     hasDefinitionChanges,
     loadFailure,
@@ -467,6 +597,10 @@ export const useGithubStore = defineStore('github', () => {
     init,
     connect,
     disconnect,
+    accessToken,
+    loginWithGithub,
+    grantAccess,
+    cancelLogin,
     isPersisted,
     pull,
     refresh,
