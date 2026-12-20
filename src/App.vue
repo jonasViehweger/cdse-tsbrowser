@@ -3,6 +3,7 @@
   <div v-else class="app-shell">
     <AppToolbar @open-settings="showSettings = true" @open-shortcuts="showShortcuts = true" />
     <GithubWarning />
+    <UrlWarning />
 
     <div class="dock-host">
       <DockviewVue
@@ -31,6 +32,7 @@ const themeReplitDark = {
 import type { DockviewReadyEvent } from 'dockview-vue'
 import AppToolbar from './components/AppToolbar.vue'
 import GithubWarning from './components/GithubWarning.vue'
+import UrlWarning from './components/UrlWarning.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import ShortcutsModal from './components/ShortcutsModal.vue'
 import CampaignDialogs from './components/campaign/CampaignDialogs.vue'
@@ -40,6 +42,7 @@ import { useAppStore } from './stores/app'
 import { useLayoutStore } from './stores/layout'
 import { useCampaignStore } from './stores/campaign'
 import { useGithubStore } from './stores/github'
+import { useCampaignUrlStore } from './stores/campaignUrl'
 import { useLabellingStore } from './stores/labelling'
 import { useUiStore } from './stores/ui'
 import { parseUrl, serialiseUrl } from './utils/url'
@@ -76,6 +79,7 @@ watch(dockviewTheme, (theme, previous) => {
 })
 const campaignStore = useCampaignStore()
 const githubStore = useGithubStore()
+const urlStore = useCampaignUrlStore()
 const ui = useUiStore()
 const showSettings = ref(false)
 const showShortcuts = ref(false)
@@ -85,7 +89,7 @@ useKeyboardShortcuts(() => { showShortcuts.value = !showShortcuts.value })
 // Parse URL synchronously during setup, before watchEffect first fires.
 // Campaign data was already loaded from IDB (or ephemerally) by main.ts before mount.
 const parsed = parseUrl(window.location.search)
-ui.showHome = parsed.lon == null && parsed.lat == null && !parsed.schema?.campaign && !parsed.github
+ui.showHome = parsed.lon == null && parsed.lat == null && !parsed.schema?.campaign && !parsed.github && !parsed.url
 if (parsed.lon != null && parsed.lat != null) {
   appStore.setCoordinate(parsed.lon, parsed.lat)
 }
@@ -138,7 +142,8 @@ watchEffect(() => {
   // A campaign on GitHub is only pointed to: the file defines it. Any other one
   // has its definition in the URL, or whoever gets the link would have no form.
   let schemaObj: { campaign?: string; flagLabels?: Record<string, string>; fields?: CampaignField[] } | undefined
-  if (githubStore.hasSource) {
+  const campaignUrl = urlStore.current ?? urlStore.loadFailure?.url ?? null
+  if (githubStore.hasSource || campaignUrl) {
     schemaObj = undefined
   } else if (campaignStore.schema) {
     schemaObj = {
@@ -159,6 +164,7 @@ watchEffect(() => {
     sample:   Object.keys(sampleObj).length ? sampleObj : undefined,
     schema:   schemaObj,
     github:   githubStore.hasSource || githubStore.loadFailure ? githubStore.source : null,
+    url:      campaignUrl,
   })
   history.replaceState(null, '', url)
 })

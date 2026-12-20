@@ -21,8 +21,8 @@
     // then only takes personal access tokens. The client secret is a secret, not a var:
     //   npx wrangler secret put GITHUB_CLIENT_SECRET
     // Local dev takes all three from .dev.vars instead (see .dev.vars.example).
-    "GITHUB_CLIENT_ID": "",
-    "GITHUB_APP_SLUG": ""
+    "GITHUB_CLIENT_ID": "Iv23lihIsevtQppZTcRr",
+    "GITHUB_APP_SLUG": "cdse-tsbrowser"
   },
   "compatibility_flags": [
     "nodejs_compat"

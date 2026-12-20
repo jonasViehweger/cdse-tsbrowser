@@ -36,6 +36,11 @@ export interface ParsedUrl {
    * Takes precedence over IDB: the file is the shared source of truth.
    */
   github: GithubSource | undefined
+  /**
+   * Web address of a campaign file to load on startup (see services/campaignUrl.ts).
+   * Ignored when `github` is set.
+   */
+  url: string | undefined
 }
 
 export interface SerialiseInput {
@@ -47,6 +52,7 @@ export interface SerialiseInput {
   sample?: ParsedSample
   schema?: ParsedSchema
   github?: GithubSource | null
+  url?: string | null
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -104,7 +110,10 @@ export function parseUrl(search: string): ParsedUrl {
   const rawGithub = p.get('gh')
   const github = rawGithub ? parseSourceSpec(rawGithub) ?? undefined : undefined
 
-  return { lon, lat, start, end, selected, sample, schema, github }
+  const rawUrl = p.get('url')
+  const url = !github && rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : undefined
+
+  return { lon, lat, start, end, selected, sample, schema, github, url }
 }
 
 // ── Serialisation ─────────────────────────────────────────────────────────────
@@ -135,6 +144,7 @@ export function serialiseUrl(state: SerialiseInput): string {
   }
 
   if (state.github) p.set('gh', formatSourceSpec(state.github))
+  else if (state.url) p.set('url', state.url)
 
   return '?' + p.toString()
 }

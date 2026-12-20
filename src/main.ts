@@ -7,6 +7,7 @@ import { useAuthStore } from './stores/auth'
 import { fetchToken, resumeCdseSession } from './services/auth'
 import { useCampaignStore } from './stores/campaign'
 import { useGithubStore } from './stores/github'
+import { useCampaignUrlStore } from './stores/campaignUrl'
 import { useAppStore } from './stores/app'
 import { ignoreStrayFileDrops } from './utils/fileDrop'
 import { parseUrl } from './utils/url'
@@ -70,8 +71,9 @@ async function init() {
     fields:     parsed.schema.fields,
   } : undefined
 
-  if (parsed.github) {
-    await githubStore.openLink(parsed.github, linkSchema)
+  if (parsed.github || parsed.url) {
+    if (parsed.github) await githubStore.openLink(parsed.github, linkSchema)
+    else await useCampaignUrlStore().openLink(parsed.url!)
     // A campaign opened straight from a link has no coordinate yet.
     if (parsed.lon == null && parsed.lat == null && campaignStore.features.length > 0) {
       const [lon, lat] = campaignStore.features[0].geometry.coordinates

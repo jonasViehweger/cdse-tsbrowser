@@ -26,7 +26,7 @@ The interface offers different conceptual usage modes.
 1. Viewing mode
 2. Campaign mode
 
-Sampled points for both modes can be shared by simply sharing the current URL. For a campaign on GitHub the URL points to the campaign file, so whoever opens it needs access to the repository. 
+Sampled points for both modes can be shared by simply sharing the current URL. For a campaign on GitHub the URL points to the campaign file, so whoever opens it needs access to the repository. A campaign opened from a web address (**Open… → Web address**, e.g. a raw GitHub link, a gist or a Zenodo file) is shared as `?url=<address>`: anyone can open that without an account, label in their browser and download the result. 
 
 This is an example for a simple point in "viewing mode":
 
@@ -162,7 +162,7 @@ Once you have a file with all the points which will need to be labelled, click *
 
 The campaign is stored in your browser, and the start page lists it so you can continue where you left off. Everything else is in the `Campaign` menu:
 
-- **Open…**: a campaign from this browser, a file or GitHub
+- **Open…**: a campaign from this browser, a file, a web address or GitHub
 - **Add points…**: extend the campaign at any time, also while others are labelling it. Points at a coordinate which is already in the campaign are skipped
 - **Edit labels & form…**: change the name, dates, flags and fields
 - **Save to GitHub…** / **Pull / Push…**: keep the campaign in a GitHub repository to work on it together

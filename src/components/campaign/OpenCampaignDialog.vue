@@ -19,6 +19,29 @@
       </div>
     </div>
 
+    <div v-else-if="tab === 'url'" class="dlg-section">
+      <p class="dlg-hint">
+        Open a campaign file from a web address, such as the raw link of a file on GitHub. No account needed:
+        your labels stay in this browser, and you can download them or save them to GitHub later.
+        Links to the campaign you then share open the same address.
+      </p>
+      <form class="dlg-row" @submit.prevent="attempt(() => actions.openUrl(url))">
+        <input
+          v-model="url"
+          type="url"
+          class="dlg-input"
+          placeholder="https://…/campaign.geojson"
+          aria-label="Web address of the campaign file"
+          spellcheck="false"
+        />
+        <button type="submit" class="dlg-btn dlg-btn-primary" :disabled="!url.trim() || busy">{{ busy ? 'Loading…' : 'Open' }}</button>
+      </form>
+      <p class="dlg-hint">
+        The server has to let other websites read the file (CORS). GitHub's raw links, gists and most file hosts do;
+        share pages of cloud drives usually don't.
+      </p>
+    </div>
+
     <template v-else>
       <GithubConnection />
       <GithubFilePicker :disabled="busy" @open="src => attempt(() => actions.openGithub(src))" />
@@ -47,6 +70,7 @@ const emit = defineEmits<{ close: [] }>()
 const TABS = [
   { id: 'browser', label: 'This browser' },
   { id: 'file', label: 'File' },
+  { id: 'url', label: 'Web address' },
   { id: 'github', label: 'GitHub' },
 ] as const
 
@@ -57,6 +81,7 @@ const tab = ref<typeof TABS[number]['id']>('browser')
 const campaigns = ref<CampaignSummary[]>([])
 const error = ref('')
 const busy = ref(false)
+const url = ref('')
 
 onMounted(async () => {
   campaigns.value = await listCampaigns().catch(() => [])

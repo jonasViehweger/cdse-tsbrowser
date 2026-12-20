@@ -3,11 +3,14 @@ import type { CampaignFeature, CampaignGeoJSON, CampaignParams, GithubSource } f
 import { useAppStore } from '../stores/app'
 import { useCampaignStore } from '../stores/campaign'
 import { useGithubStore } from '../stores/github'
+import { useCampaignUrlStore } from '../stores/campaignUrl'
 import { moveNavSettings, useLabellingStore } from '../stores/labelling'
 import { useUiStore } from '../stores/ui'
 import { deleteStoredCampaign, loadCampaignMeta } from '../utils/campaignIdb'
 import { stringifyCampaign } from '../utils/campaignJson'
 import { downloadBlob } from '../utils/download'
+import { pointsFromGeoJSON } from '../utils/samples'
+import { fetchJsonFromUrl, isCampaignFile, normaliseCampaignUrl } from '../services/campaignUrl'
 
 /**
  * What the campaign menu, its dialogs and the start page can do with campaigns.
@@ -18,6 +21,7 @@ export function useCampaignActions() {
   const appStore = useAppStore()
   const campaignStore = useCampaignStore()
   const githubStore = useGithubStore()
+  const urlStore = useCampaignUrlStore()
   const ui = useUiStore()
 
   /** Keep the current draft. False if it can't be and the user doesn't want to lose it. */
@@ -36,6 +40,7 @@ export function useCampaignActions() {
     ui.leaveHome()
     // The local copy shows right away; this brings it up to date or warns that it isn't.
     void githubStore.checkForUpdates()
+    void urlStore.checkForUpdates()
     return true
   }
 
@@ -64,6 +69,29 @@ export function useCampaignActions() {
     return true
   }
 
+  /**
+   * Open a campaign file from a web address, and follow that address from now on.
+   * A plain GeoJSON with points there starts a new campaign instead, like a file.
+   */
+  async function openUrl(input: string): Promise<boolean> {
+    const url = normaliseCampaignUrl(input)
+    if (!url) throw new Error('Enter a web address starting with https://')
+    const json = await fetchJsonFromUrl(url)
+    if (!isCampaignFile(json)) {
+      const { points } = pointsFromGeoJSON(json as CampaignGeoJSON)
+      if (!points.length) throw new Error('There is neither a campaign nor any points at this address.')
+      ui.openDialog('new', points)
+      return false
+    }
+    if (!keepDraft()) return false
+    await campaignStore.flush()
+    const meta = await loadCampaignMeta(json.campaign.name)
+    await urlStore.load(url, json)
+    useLabellingStore().resume(meta?.sampleId)
+    ui.leaveHome()
+    return true
+  }
+
   async function create(params: CampaignParams, samples: CampaignFeature[]): Promise<boolean> {
     if (!keepDraft()) return false
     await campaignStore.flush()
@@ -82,6 +110,8 @@ export function useCampaignActions() {
       useLabellingStore().saveDraft()
       await campaignStore.rename(params.name)
       moveNavSettings(oldName, params.name)
+      // The file there still has the old name.
+      urlStore.forget(oldName)
     }
     await campaignStore.updateSchema(params)
   }
@@ -112,7 +142,9 @@ export function useCampaignActions() {
     if (!name || campaignStore.readOnly) return
     const consequence = githubStore.hasSource
       ? 'The file on GitHub stays, but labels and points you have not pushed are lost.'
-      : 'It is only stored here: unless you downloaded it, all its labels are lost.'
+      : urlStore.current
+        ? 'The file at its web address stays, but the labels made here are lost unless you downloaded them.'
+        : 'It is only stored here: unless you downloaded it, all its labels are lost.'
     if (!window.confirm(`Remove "${name}" from this browser?\n\n${consequence}`)) return
     await campaignStore.flush()
     campaignStore.clear()
@@ -120,6 +152,7 @@ export function useCampaignActions() {
     await nextTick()
     await deleteStoredCampaign(name)
     moveNavSettings(name)
+    urlStore.forget(name)
   }
 
   function download() {
@@ -128,5 +161,5 @@ export function useCampaignActions() {
     downloadBlob(`${geojson.campaign.name.replace(/\s+/g, '_')}.geojson`, blob)
   }
 
-  return { keepDraft, openStored, openFile, openGithub, create, edit, addPoints, close, remove, download }
+  return { keepDraft, openStored, openFile, openGithub, openUrl, create, edit, addPoints, close, remove, download }
 }
