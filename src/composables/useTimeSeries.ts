@@ -2,9 +2,10 @@ import { ref, computed, watch, reactive, onScopeDispose, type Ref } from 'vue'
 import { useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'
 import { fetchBandTimeSeries, prefetchBandTimeSeries, type PrefetchNeed, type PrefetchTarget } from '../services/bandCache'
-import { BAND_NAMES, isRetriableError } from '../services/statisticalApi'
-import type { BandName, BandTimeSeries, TimeSeriesPoint } from '../types/api'
+import { isRetriableError } from '../services/statisticalApi'
+import { BAND_NAMES, type BandName, type BandTimeSeries, type TimeSeriesPoint } from '../types/api'
 import type { DataSource } from '../types/datasource'
+import { errorMessage } from '../utils/error'
 
 const MOCK = import.meta.env.VITE_MOCK === 'true'
 
@@ -187,7 +188,7 @@ export function useTimeSeries(
       loadedBands.value = MOCK ? BAND_NAMES : bands
     } catch (e) {
       if (id !== fetchId) return
-      error.value = e instanceof Error ? e.message : String(e)
+      error.value = errorMessage(e)
       canRetry.value = isRetriableError(e)
       bandData.value = null
       loadedBands.value = []

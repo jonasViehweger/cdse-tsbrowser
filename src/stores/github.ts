@@ -6,6 +6,8 @@ import { saveCampaignSource, loadCampaignSource } from '../utils/campaignIdb'
 import { stringifyCampaign } from '../utils/campaignJson'
 import { useCampaignStore } from './campaign'
 import { useAppStore } from './app'
+import { useLabellingStore } from './labelling'
+import { errorMessage } from '../utils/error'
 
 const STORAGE_KEY = 'github-token'
 
@@ -81,7 +83,7 @@ export const useGithubStore = defineStore('github', () => {
   async function connect(newToken: string, remember: boolean): Promise<void> {
     error.value = null
     const verified = await fetchLogin(newToken).catch((e: unknown) => {
-      error.value = messageOf(e)
+      error.value = errorMessage(e)
       throw e
     })
     token.value = newToken
@@ -109,10 +111,6 @@ export const useGithubStore = defineStore('github', () => {
   }
 
   // ── Sync ───────────────────────────────────────────────────────────────────
-
-  function messageOf(e: unknown): string {
-    return e instanceof Error ? e.message : String(e)
-  }
 
   /**
    * Bumped whenever the source is set directly. An in-flight `restoreSource`
@@ -159,10 +157,12 @@ export const useGithubStore = defineStore('github', () => {
       }
 
       const { fileRevision } = await campaignStore.loadGeoJSON(geojson, opts)
+      // Discarding local labels includes the ones still in the form.
+      if (opts?.prefer === 'remote') useLabellingStore().reloadDraft()
 
       setSource({ ...src, sha }, geojson.campaign.name, fileRevision)
     } catch (e) {
-      error.value = messageOf(e)
+      error.value = errorMessage(e)
       throw e
     } finally {
       status.value = 'idle'
@@ -197,7 +197,7 @@ export const useGithubStore = defineStore('github', () => {
       if (e instanceof GithubError && e.kind === 'conflict') {
         error.value = 'The file changed on GitHub since you last pulled. Pull first, then push again.'
       } else {
-        error.value = messageOf(e)
+        error.value = errorMessage(e)
       }
       throw e
     } finally {

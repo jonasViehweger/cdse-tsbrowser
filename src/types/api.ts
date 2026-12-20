@@ -1,18 +1,8 @@
-export interface RawBands {
-  B02: number | null
-  B03: number | null
-  B04: number | null
-  B05: number | null
-  B06: number | null
-  B07: number | null
-  B08: number | null
-  B8A: number | null
-  B11: number | null
-  B12: number | null
-  SCL: number | null
-}
+export const BAND_NAMES = ['B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B8A', 'B11', 'B12', 'SCL'] as const
 
-export type BandName = keyof RawBands
+export type BandName = typeof BAND_NAMES[number]
+
+export type RawBands = Record<BandName, number | null>
 
 /** date → bands. Bands that were not requested are null. */
 export type BandTimeSeries = Record<string, RawBands>

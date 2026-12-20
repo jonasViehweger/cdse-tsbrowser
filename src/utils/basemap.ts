@@ -1,5 +1,1 @@
-export function basemapUrl(): string {
-  return document.documentElement.dataset.theme === 'light'
-    ? `https://tile.openstreetmap.org/{z}/{x}/{y}.png`
-    : `https://tile.openstreetmap.org/{z}/{x}/{y}.png`
-}
+export const BASEMAP_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'

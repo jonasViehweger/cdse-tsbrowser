@@ -38,6 +38,7 @@ import {
 import { useMapPointPicker } from '../../composables/useMapPointPicker'
 import { useLeafletMap } from '../../composables/useLeafletMap'
 import type { PanelProps } from '../../composables/usePanel'
+import { errorMessage } from '../../utils/error'
 
 const props = defineProps<PanelProps<{ selectedLayerNumber: number }>>()
 
@@ -169,7 +170,7 @@ async function loadReleases() {
   } catch (e) {
     if (token !== loadToken) return
     phase.value = 'error'
-    errorDetail.value = e instanceof Error ? e.message : String(e)
+    errorDetail.value = errorMessage(e)
   }
 }
 

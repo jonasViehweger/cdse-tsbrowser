@@ -1,4 +1,5 @@
 import { getValidToken } from './auth'
+import { jwtClaims } from '../utils/jwt'
 
 const INSTANCE_NAME = 'CDSE TS Browser'
 const INSTANCE_ID_KEY = 'cdse-ts-browser-wms-instance-id'
@@ -16,11 +17,10 @@ export class ApiError extends Error {
   }
 }
 
-/** Extract domainAccountId from the JWT user_context claim ("default-<uuid>"). */
+/** The account a token belongs to, which owns the instances created with it. */
 function domainAccountIdFromToken(token: string): string {
   try {
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
-    return payload.user_context_id as string
+    return jwtClaims(token).user_context_id as string
   } catch {
     throw new Error('Could not decode domainAccountId from access token')
   }
@@ -200,89 +200,71 @@ async function ensureLayers(instanceId: string): Promise<void> {
 
 export interface WmsLayer { id: string; title: string }
 
+/** The instance ID as cached in localStorage, with the account that owns it. */
+interface CachedInstance { id: string; account: string }
+
+function cachedInstanceId(account: string): string | null {
+  try {
+    const cached = JSON.parse(localStorage.getItem(INSTANCE_ID_KEY) ?? 'null') as CachedInstance | null
+    return cached?.account === account ? cached.id : null
+  } catch {
+    return null // the bare ID earlier versions stored; looking it up again is cheap
+  }
+}
+
 // In-flight guard: coalesces concurrent calls during first-time setup.
 let instanceInflight: Promise<string> | null = null
 
 /**
  * Returns the WMS instance ID for this app, creating it if it does not exist.
- * The result is cached in localStorage so subsequent calls are free.
+ * The result is cached in localStorage for the account that is logged in, so
+ * logging in to another one looks up that account's own instance.
  * Concurrent calls during first-time setup are coalesced into one request.
  */
 export async function ensureWmsInstance(): Promise<string> {
-  const cached = localStorage.getItem(INSTANCE_ID_KEY)
+  const account = domainAccountIdFromToken(await getValidToken())
+  const cached = cachedInstanceId(account)
   if (cached) return cached
 
-  if (!instanceInflight) {
-    instanceInflight = (async () => {
-      try {
-        const token = await getValidToken()
-        const domainAccountId = domainAccountIdFromToken(token)
-        const instances = await listInstances(domainAccountId)
-        const existing = instances.find(i => i.name === INSTANCE_NAME)
-        const instanceId = existing ? existing.id : await createInstance(domainAccountId)
-        await ensureLayers(instanceId)
-        localStorage.setItem(INSTANCE_ID_KEY, instanceId)
-        return instanceId
-      } finally {
-        instanceInflight = null
-      }
-    })()
-  }
-
+  instanceInflight ??= findOrCreateInstance(account).finally(() => { instanceInflight = null })
   return instanceInflight
 }
 
-let layerCache: WmsLayer[] | null = null
+async function findOrCreateInstance(account: string): Promise<string> {
+  const instances = await listInstances(account)
+  const id = instances.find(i => i.name === INSTANCE_NAME)?.id ?? await createInstance(account)
+  await ensureLayers(id)
+  localStorage.setItem(INSTANCE_ID_KEY, JSON.stringify({ id, account } satisfies CachedInstance))
+  return id
+}
+
+let layerCache: { instanceId: string; layers: WmsLayer[] } | null = null
 let layerInflight: Promise<WmsLayer[]> | null = null
-
-/**
- * Drops the cached instance ID (and everything derived from it) so the next
- * call to ensureWmsInstance() re-discovers or re-creates the instance.
- * The cached ID belongs to one account — after a credential change the old
- * instance is not ours any more and the API answers 403.
- */
-export function invalidateWmsInstance(): void {
-  localStorage.removeItem(INSTANCE_ID_KEY)
-  layerCache = null
-}
-
-/**
- * Runs `fn`; if it fails with 403 the cached instance ID belonged to another
- * account, so it is discarded and `fn` is retried once against a fresh one.
- */
-async function withInstanceRetry<T>(fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn()
-  } catch (e) {
-    if (!(e instanceof ApiError) || e.status !== 403) throw e
-    invalidateWmsInstance()
-    return fn()
-  }
-}
 
 /**
  * Returns the list of WMS layers for this app's instance.
  * Fetched once per session and cached in memory.
  */
 export async function listWmsLayers(): Promise<WmsLayer[]> {
-  if (layerCache) return layerCache
-
-  if (!layerInflight) {
-    layerInflight = (async () => {
-      try {
-        return await withInstanceRetry(async () => {
-          const instanceId = await ensureWmsInstance()
-          const res = await authed(LAYERS_URL(instanceId))
-          layerCache = (await res.json() as WmsLayer[])
-            .map(l => ({ id: l.id, title: l.title }))
-            .sort((a, b) => a.title.localeCompare(b.title))
-          return layerCache
-        })
-      } finally {
-        layerInflight = null
-      }
-    })()
-  }
-
+  layerInflight ??= fetchLayers()
+    .catch(e => {
+      // The cached instance isn't ours (any more): look it up afresh, once.
+      if (!(e instanceof ApiError) || e.status !== 403) throw e
+      localStorage.removeItem(INSTANCE_ID_KEY)
+      return fetchLayers()
+    })
+    .finally(() => { layerInflight = null })
   return layerInflight
+}
+
+async function fetchLayers(): Promise<WmsLayer[]> {
+  const instanceId = await ensureWmsInstance()
+  if (layerCache?.instanceId === instanceId) return layerCache.layers
+
+  const res = await authed(LAYERS_URL(instanceId))
+  const layers = (await res.json() as WmsLayer[])
+    .map(l => ({ id: l.id, title: l.title }))
+    .sort((a, b) => a.title.localeCompare(b.title))
+  layerCache = { instanceId, layers }
+  return layers
 }

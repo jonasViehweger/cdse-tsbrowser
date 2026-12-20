@@ -8,6 +8,8 @@
 // The page only ever holds the access token (in memory). The refresh token lives in an HttpOnly
 // cookie that only the proxy reads; the readable `tsb_li` cookie says there's a session to resume.
 
+import { jwtClaims } from '../utils/jwt'
+
 const PROXY = (import.meta.env.VITE_AUTH_PROXY ?? '').replace(/\/$/, '')
 const CLIENT_ID = 'sh-b1c3a958-52d4-40fe-a333-153595d1c71e' // must match the proxy's
 const SCOPE = 'openid'
@@ -67,8 +69,8 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
 /** Display name from the token's claims. */
 export function tokenUser(tok: CdseToken): string {
   try {
-    const c = JSON.parse(atob((tok.id_token ?? tok.access_token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
-    return c.name ?? c.preferred_username ?? c.email ?? 'CDSE user'
+    const c = jwtClaims(tok.id_token ?? tok.access_token)
+    return String(c.name ?? c.preferred_username ?? c.email ?? 'CDSE user')
   } catch {
     return 'CDSE user'
   }

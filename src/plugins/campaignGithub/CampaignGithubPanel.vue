@@ -164,6 +164,7 @@ import {
   listCampaignFiles,
 } from '../../services/githubApi'
 import type { RepoRef } from '../../services/githubApi'
+import { errorMessage } from '../../utils/error'
 
 const appStore = useAppStore()
 const campaignStore = useCampaignStore()
@@ -264,7 +265,7 @@ async function doBrowse() {
 
     await loadFiles(resolved?.path ?? '')
   } catch (e) {
-    githubStore.error = e instanceof Error ? e.message : String(e)
+    githubStore.error = errorMessage(e)
   } finally {
     browsing.value = false
   }
@@ -289,7 +290,7 @@ async function loadFiles(preferPath = '') {
   } catch (e) {
     files.value = []
     selectedPath.value = ''
-    githubStore.error = e instanceof Error ? e.message : String(e)
+    githubStore.error = errorMessage(e)
   } finally {
     browsing.value = false
   }

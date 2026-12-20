@@ -18,41 +18,11 @@
           <span v-else class="badge badge-off">Not connected</span>
         </div>
 
-        <template v-if="!authStore.isAuthenticated">
-          <template v-if="cdseLoginAvailable">
-            <p class="hint">Log in with your Copernicus Data Space account.</p>
-            <CdseLoginButton />
-          </template>
-
-          <!-- Client credentials: the only option on static deployments, the fallback otherwise -->
-          <component :is="cdseLoginAvailable ? 'details' : 'div'" class="credentials">
-            <summary v-if="cdseLoginAvailable">Use OAuth client credentials instead</summary>
-            <p class="hint">
-              Enter your <a href="https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Overview/Authentication.html" target="_blank" rel="noopener">Copernicus Dataspace OAuth2</a> client credentials.
-              Enable <strong>Single-page application</strong> and allow domain <strong>*</strong>.
-            </p>
-            <div class="field">
-              <label>Client ID</label>
-              <input v-model="clientId" type="text" placeholder="your-client-id" autocomplete="username" />
-            </div>
-            <div class="field">
-              <label>Client Secret</label>
-              <input v-model="clientSecret" type="password" placeholder="your-client-secret" autocomplete="current-password" />
-            </div>
-            <label class="check-label">
-              <input v-model="remember" type="checkbox" />
-              Remember me
-            </label>
-            <div v-if="authError" class="error">{{ authError }}</div>
-            <button class="btn btn-accent btn-full" :disabled="authLoading || !clientId || !clientSecret" @click="connect">
-              {{ authLoading ? 'Connecting…' : 'Save and Connect' }}
-            </button>
-          </component>
-        </template>
+        <CdseLogin v-if="!authStore.isAuthenticated" />
         <template v-else>
           <p v-if="authStore.cdseUser" class="hint connected-hint">Logged in as <strong>{{ authStore.cdseUser }}</strong>.</p>
           <p class="hint connected-hint">Satellite imagery will load automatically once you open a location.</p>
-          <button class="btn btn-ghost btn-full" @click="onDisconnect">Log out</button>
+          <button class="btn btn-ghost btn-full" @click="disconnect">Log out</button>
         </template>
       </section>
 
@@ -102,48 +72,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import * as L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'
-import { connectWithCredentials, disconnect } from '../services/auth'
-import { cdseLoginAvailable } from '../services/cdseLogin'
-import CdseLoginButton from '../components/CdseLoginButton.vue'
-import { invalidateWmsInstance } from '../services/wmsConfigApi'
+import { disconnect } from '../services/auth'
+import CdseLogin from '../components/CdseLogin.vue'
 import { serialiseUrl } from '../utils/url'
-import { basemapUrl } from '../utils/basemap'
+import { BASEMAP_URL } from '../utils/basemap'
 import { parseLatLon, formatLatLon } from '../utils/coordinate'
 
 const appStore = useAppStore()
 const authStore = useAuthStore()
-
-// ── Auth ────────────────────────────────────────────────────────────────────
-const clientId     = ref(authStore.clientId)
-const clientSecret = ref(authStore.clientSecret)
-const remember     = ref(authStore.isPersisted())
-const authLoading  = ref(false)
-const authError    = ref<string | null>(null)
-
-async function connect() {
-  authError.value = null
-  authLoading.value = true
-  try {
-    // The cached WMS instance belongs to the previous account and would 403.
-    if (clientId.value !== authStore.clientId || authStore.cdseUser) invalidateWmsInstance()
-    await connectWithCredentials(clientId.value, clientSecret.value, remember.value)
-  } catch (e) {
-    authError.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    authLoading.value = false
-  }
-}
-
-async function onDisconnect() {
-  clientId.value = ''
-  clientSecret.value = ''
-  await disconnect()
-}
 
 // ── Date range ──────────────────────────────────────────────────────────────
 const startDate = ref(appStore.startDate)
@@ -200,16 +141,12 @@ function applyCoord() {
 onMounted(() => {
   if (!mapEl.value) return
   map = new L.LeafletMap(mapEl.value, { zoomControl: true, attributionControl: false }).setView([20, 0], 2)
-  new L.TileLayer(basemapUrl(), { maxZoom: 19 }).addTo(map)
+  new L.TileLayer(BASEMAP_URL, { maxZoom: 19 }).addTo(map)
 
   map.on('click', (e: L.LeafletPointerEvent) => {
     const { lng: lon, lat } = e.latlng.wrap()
     setPicked(lon, lat, false)
   })
-})
-
-watch(() => appStore.effectiveTheme, () => {
-  map?.eachLayer(l => { if (l instanceof L.TileLayer) l.setUrl(basemapUrl()) })
 })
 
 onUnmounted(() => { map?.remove(); map = null })
@@ -325,17 +262,7 @@ function open() {
   margin: 0;
 }
 
-.hint a { color: var(--accent); text-decoration: underline; }
-
 .connected-hint { color: var(--text-sub); }
-
-.credentials { display: flex; flex-direction: column; gap: 10px; }
-details.credentials > summary {
-  cursor: pointer;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-}
-details.credentials > summary:hover { color: var(--text); }
 
 /* ── Fields ── */
 .field {
@@ -369,29 +296,10 @@ details.credentials > summary:hover { color: var(--text); }
 [data-theme="light"] .field input,
 [data-theme="light"] .coord-input { color-scheme: light; }
 
-.check-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-  cursor: pointer;
-  user-select: none;
-}
-
 .date-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
-}
-
-.error {
-  background: var(--bg-error);
-  border: 1px solid var(--red);
-  border-radius: 4px;
-  color: var(--red);
-  font-size: 0.82rem;
-  padding: 7px 10px;
 }
 
 /* ── Coord card ── */

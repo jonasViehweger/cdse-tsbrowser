@@ -2,7 +2,7 @@ import { watch, onUnmounted, type Ref } from 'vue'
 import * as L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useAppStore } from '../stores/app'
-import { basemapUrl } from '../utils/basemap'
+import { BASEMAP_URL } from '../utils/basemap'
 import { buildPixelPolygon } from '../utils/geometry'
 import type { PanelProps } from './usePanel'
 
@@ -33,7 +33,6 @@ export function useLeafletMap(el: Ref<HTMLElement | null>, props: PanelProps<obj
   const appStore = useAppStore()
 
   let map: L.LeafletMap | null = null
-  let basemap: L.TileLayer | null = null
   let pixel: L.Polygon | null = null
   let resizeObserver: ResizeObserver | null = null
   let dimensionsListener: { dispose(): void } | undefined
@@ -44,7 +43,7 @@ export function useLeafletMap(el: Ref<HTMLElement | null>, props: PanelProps<obj
 
     const [lon, lat] = appStore.coordinate
     map = new L.LeafletMap(el.value, { zoomControl: true, attributionControl: false }).setView([lat, lon], opts.zoom)
-    basemap = new L.TileLayer(basemapUrl(), { maxZoom: 19 }).addTo(map)
+    new L.TileLayer(BASEMAP_URL, { maxZoom: 19 }).addTo(map)
 
     if (opts.pixelMarker) {
       // Outline only so the centre pixel stays visible; bright yellow stands out
@@ -67,13 +66,11 @@ export function useLeafletMap(el: Ref<HTMLElement | null>, props: PanelProps<obj
     if (opts.follow === 'always' || !map.getBounds().contains([lat, lon])) map.panTo([lat, lon])
   })
 
-  watch(() => appStore.effectiveTheme, () => { basemap?.setUrl(basemapUrl()) })
-
   onUnmounted(() => {
     resizeObserver?.disconnect()
     dimensionsListener?.dispose()
     map?.remove()
-    map = basemap = pixel = null
+    map = pixel = null
   })
 
   return {

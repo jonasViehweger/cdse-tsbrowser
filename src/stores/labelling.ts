@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import type { SampleRecord } from '../types/campaign'
+import { deepEqual } from '../utils/url'
 import { usePrefetchTimeSeries } from '../composables/useTimeSeries'
 import { useAppStore } from './app'
 import { useCampaignStore } from './campaign'
@@ -194,16 +195,48 @@ export const useLabellingStore = defineStore('labelling', () => {
 
   function draftRecord(): SampleRecord {
     const record: SampleRecord = { ...appStore.sampleMeta }
-    if (Object.keys(appStore.flags).length) record.flags = appStore.flags
+    // Copied, so later edits to the draft don't reach the saved record.
+    if (Object.keys(appStore.flags).length) record.flags = { ...appStore.flags }
     return record
   }
 
-  /** Store the draft as it is, without validation — e.g. before switching campaigns. */
-  function saveDraft() {
+  /** What the draft held when it was loaded or last saved. */
+  let baseline: SampleRecord = {}
+
+  /** A field left empty is the same as one never filled in. */
+  function withoutEmpty(record: SampleRecord): SampleRecord {
+    return Object.fromEntries(Object.entries(record).filter(([, v]) => v != null && v !== ''))
+  }
+
+  function isDraftEdited(): boolean {
+    return !deepEqual(withoutEmpty(draftRecord()), withoutEmpty(baseline))
+  }
+
+  /** Replace the draft with the open sample's record (or session pre-fills). */
+  function reloadDraft() {
     const id = campaignStore.currentSampleId
-    if (id != null && campaignStore.isActive && !campaignStore.isEphemeral) {
-      campaignStore.saveSampleRecord(id, draftRecord())
-    }
+    if (id == null) return
+    const { flags, ...meta } = campaignStore.buildInitialRecord(id)
+    appStore.setFlags({ ...flags })
+    appStore.setSampleMeta(meta)
+    baseline = draftRecord()
+  }
+
+  /**
+   * Store an edited draft as it is, without checking required fields — for
+   * leaving the campaign. Returns false if there are edits that can't be saved.
+   */
+  function saveDraft(): boolean {
+    const id = campaignStore.currentSampleId
+    if (id == null || !campaignStore.isActive || !isDraftEdited()) return true
+    if (campaignStore.isEphemeral || campaignStore.schemaMismatch) return false
+    saveRecord(id)
+    return true
+  }
+
+  function saveRecord(id: string) {
+    baseline = draftRecord()
+    campaignStore.saveSampleRecord(id, draftRecord())
   }
 
   function saveAndNext() {
@@ -231,13 +264,27 @@ export const useLabellingStore = defineStore('labelling', () => {
     }
     saveError.value = ''
 
-    campaignStore.saveSampleRecord(id, draftRecord())
+    saveRecord(id)
     advance(String(id))
   }
 
-  // Load the saved record (or session pre-fills) into the draft whenever the
-  // selected sample changes.
-  watch(() => campaignStore.currentSampleId, (id, prevId) => {
+  // Load the draft whenever the selected sample changes. The campaign is watched
+  // too, since two campaigns can use the same sample ids, and so is replacing
+  // all records at once, which is what pulling or uploading the open campaign does.
+  let starting = true
+  watch([
+    () => campaignStore.currentSampleId,
+    () => campaignStore.schema?.name,
+    () => campaignStore.isEphemeral,
+    () => campaignStore.sampleRecords,
+  ], ([id, name, ephemeral], [prevId, prevName, prevEphemeral]) => {
+    const atStartup = starting
+    starting = false
+    if (!atStartup && id === prevId && name === prevName && ephemeral === prevEphemeral) {
+      // Same sample, new records: show them unless that would lose edits.
+      if (!isDraftEdited()) reloadDraft()
+      return
+    }
     saveError.value = ''
     queueNote.value = ''
     if (id == null) {
@@ -246,17 +293,19 @@ export const useLabellingStore = defineStore('labelling', () => {
         appStore.setSampleMeta({})
         appStore.setFlags({})
       }
+      baseline = {}
       return
     }
     // On startup: if App.vue already set sampleMeta/flags from the URL (e.g. a
     // shared URL with in-progress meta), keep them — they represent newer state.
-    if (prevId == null &&
+    if (atStartup &&
         (Object.keys(appStore.sampleMeta).length > 0 || Object.keys(appStore.flags).length > 0)) {
+      // Anything beyond the saved record is an unsaved edit — except in someone
+      // else's shared campaign, where the labels in the link are all there is.
+      baseline = ephemeral ? draftRecord() : campaignStore.buildInitialRecord(id)
       return
     }
-    const { flags, ...meta } = campaignStore.buildInitialRecord(id)
-    appStore.setFlags(flags ?? {})
-    appStore.setSampleMeta(meta)
+    reloadDraft()
   }, { immediate: true })
 
   return {
@@ -267,6 +316,7 @@ export const useLabellingStore = defineStore('labelling', () => {
     setNavSettings,
     parseQueue,
     goToFirstOpen,
+    reloadDraft,
     saveDraft,
     saveAndNext,
   }

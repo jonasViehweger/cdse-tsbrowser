@@ -38,6 +38,7 @@ import { useLeafletMap } from '../../composables/useLeafletMap'
 import { usePanelAction, usePanelParams, type PanelProps } from '../../composables/usePanel'
 import PanelSettingsModal from '../../components/PanelSettingsModal.vue'
 import { SingleImageWms, MAX_WMS_IMAGE_SIZE } from './singleImageWms'
+import { errorMessage } from '../../utils/error'
 
 const props = defineProps<PanelProps<{ activeLayer: string }>>()
 
@@ -127,7 +128,7 @@ async function setup() {
     updateTitle()
   } catch (e) {
     status.value = 'error'
-    errorDetail.value = e instanceof Error ? e.message : String(e)
+    errorDetail.value = errorMessage(e)
   }
 }
 

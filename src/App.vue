@@ -102,7 +102,7 @@ if (campaignStore.schema?.flagLabels) {
 // Form field values: sample minus flags (sample_id stored separately for fallback)
 if (parsed.sample) {
   const { sample_id, flags: _flags, ...meta } = parsed.sample
-  if (sample_id) appStore.setUrlSampleId(sample_id as string)
+  if (sample_id != null) appStore.setUrlSampleId(sample_id as string)
   if (Object.keys(meta).length) appStore.setSampleMeta(meta as Record<string, unknown>)
 }
 

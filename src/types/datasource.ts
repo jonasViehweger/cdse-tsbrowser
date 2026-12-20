@@ -9,6 +9,4 @@ export interface DataSource {
   /** Compute the display index from raw per-date band means. Return null for no-data. */
   compute: (bands: RawBands) => number | null
   unit: string
-  yMin: number
-  yMax: number
 }

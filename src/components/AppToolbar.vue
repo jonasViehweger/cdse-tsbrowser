@@ -120,10 +120,15 @@ async function refreshCampaignNames() {
 }
 
 async function onCampaignChange(e: Event) {
-  const name = (e.target as HTMLSelectElement).value
+  const select = e.target as HTMLSelectElement
+  const name = select.value
 
   // Keep the current draft before switching campaigns
-  labellingStore.saveDraft()
+  if (!labellingStore.saveDraft() &&
+      !window.confirm('Your changes to this sample cannot be saved, because the campaign differs from your local copy. Discard them?')) {
+    select.value = campaignStore.schema?.name ?? ''
+    return
+  }
 
   if (!name) { campaignStore.clear(); return }
   await campaignStore.loadFromIdb(name)

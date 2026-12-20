@@ -82,11 +82,14 @@ export const useCampaignStore = defineStore('campaign', () => {
 
   /**
    * The sample_id of the feature at the current coordinate.
-   * Falls back to appStore.urlSampleId for shared URLs where the recipient
+   * Falls back to appStore.urlSampleId only for shared URLs where the recipient
    * doesn't have the campaign in their IDB (ephemeral mode, no features).
+   * Anywhere else a point without a feature is no sample, and treating it as
+   * the one from the URL would save its labels there.
    */
   const currentSampleId = computed<string | null>(() =>
-    featureAt(appStore.coordinate)?.properties.sample_id ?? appStore.urlSampleId
+    featureAt(appStore.coordinate)?.properties.sample_id
+      ?? (isEphemeral.value ? appStore.urlSampleId : null)
   )
 
   /** Labelling status for each sample_id: 'unlabelled' | 'complete' */
@@ -130,7 +133,7 @@ export const useCampaignStore = defineStore('campaign', () => {
       appStore.setDateRange(effectiveSchema.startDate, effectiveSchema.endDate)
     }
 
-    if (storedFeatures) features.value = storedFeatures
+    features.value = storedFeatures ?? []
 
     if (storedRecords) {
       sampleRecords.value = storedRecords
